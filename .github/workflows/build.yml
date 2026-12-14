@@ -26,6 +26,7 @@ on:
 env:
   JAVA_VERSION: 21
   JAVA_DISTRO: 'temurin'
+  GRADLE_OPTS: '-Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC"'
 
 concurrency:
   group: ${{ github.ref }}-build
@@ -33,7 +34,7 @@ concurrency:
 
 jobs:
   Build-Android:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v7.0.1
