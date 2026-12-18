@@ -8,9 +8,11 @@ workflows:
         - 'actions/setup-java@v6.3.0'
         - 'gradle/actions@v6.5.0'
     '.github/workflows/build.yml':
+        - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-java@v6.3.0'
         - 'gradle/actions@v6.5.0'
+        - 'reactivecircus/android-emulator-runner@v2.38.0'
     '.github/workflows/lint.yaml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-java@v6.3.0'
@@ -19,12 +21,6 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-java@v6.3.0'
         - 'actions/upload-artifact@v7.0.2'
-    '.github/workflows/test.yml':
-        - 'actions/cache@v6.1.0'
-        - 'actions/checkout@v7.0.1'
-        - 'actions/setup-java@v6.3.0'
-        - 'gradle/actions@v6.5.0'
-        - 'reactivecircus/android-emulator-runner@v2.38.0'
     '.github/workflows/verify-lockfile.yml':
         - 'actions/checkout@v7.0.1'
 dependencies:
