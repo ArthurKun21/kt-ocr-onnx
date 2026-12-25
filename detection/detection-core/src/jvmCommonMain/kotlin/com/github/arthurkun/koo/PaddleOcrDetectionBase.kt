@@ -350,7 +350,11 @@ public abstract class PaddleOcrDetectionBase(
     }
 
     private fun cleanup() {
-        inputBuffer.release()
+        try {
+            inputBuffer.close()
+        } catch (e: Exception) {
+            logcat(LogPriority.ERROR, TAG) { "Failed to close detection input: ${e.asLog()}" }
+        }
         try {
             session?.close()
         } catch (e: Exception) {

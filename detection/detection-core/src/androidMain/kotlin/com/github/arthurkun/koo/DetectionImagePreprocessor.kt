@@ -2,7 +2,13 @@ package com.github.arthurkun.koo
 
 import com.github.arthurkun.koo.imaging.NativeMat
 import org.opencv.core.CvType
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.FloatBuffer
+
+internal actual fun allocateDetectionStorage(elements: Int): DetectionStorage = DetectionStorage(
+    ByteBuffer.allocateDirect(elements * Float.SIZE_BYTES).order(ByteOrder.nativeOrder()).asFloatBuffer(),
+)
 
 @OptIn(InternalKtOcrONNXApi::class)
 internal actual fun readRgb(image: NativeMat, buffer: FloatBuffer, mean: FloatArray, std: FloatArray) {

@@ -6,6 +6,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
+import org.bytedeco.javacpp.Pointer
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.lang.management.BufferPoolMXBean
@@ -102,6 +103,12 @@ class OcrBenchmark {
             ProcessBuilder("ps", "-o", "rss=", "-p", ProcessHandle.current().pid().toString())
                 .start().inputReader().use { it.readText().trim() }
         }
-        println("$label heapBytes=${heap.used} committedBytes=${heap.committed} directBytes=$direct rssKiB=$rss")
+        // The JVM direct pool omits NIO views of JavaCPP allocations. Neither counter measures
+        // OpenCV pixel storage or the ONNX Runtime CPU arena; use a native trace for those.
+        val collections = ManagementFactory.getGarbageCollectorMXBeans().sumOf { it.collectionCount }
+        println(
+            "$label heapBytes=${heap.used} committedBytes=${heap.committed} directBytes=$direct " +
+                "javaCppBytes=${Pointer.totalBytes()} collections=$collections rssKiB=$rss",
+        )
     }
 }

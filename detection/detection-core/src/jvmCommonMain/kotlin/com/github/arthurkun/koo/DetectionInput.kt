@@ -2,13 +2,24 @@ package com.github.arthurkun.koo
 
 import com.github.arthurkun.koo.imaging.CvImage
 import com.github.arthurkun.koo.imaging.NativeMat
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
-/** Owned by one detector. Its mutex spans packing, inference and tensor close. */
-internal class DetectionInputBuffer {
-    private var storage: FloatBuffer? = null
+internal class DetectionStorage(val buffer: FloatBuffer, private val owner: AutoCloseable? = null) : AutoCloseable {
+    override fun close() {
+        owner?.close()
+    }
+}
+
+internal expect fun allocateDetectionStorage(elements: Int): DetectionStorage
+
+/**
+ * Owned by one detector. Its mutex spans packing, inference and tensor close. Views are borrowed:
+ * they must not escape the request or be accessed after the next prepare or close.
+ */
+internal class DetectionInputBuffer(
+    private val allocate: (Int) -> DetectionStorage = ::allocateDetectionStorage,
+) : AutoCloseable {
+    private var storage: DetectionStorage? = null
 
     fun prepare(width: Int, height: Int): FloatBuffer {
         val pixels = width.toLong() * height
@@ -17,11 +28,14 @@ internal class DetectionInputBuffer {
             throw OCRImageProcessingException("Invalid detection size")
         }
         val elements = pixels.toInt() * CHANNELS
-        val buffer = storage?.takeIf { it.capacity() >= elements }
-            ?: ByteBuffer.allocateDirect(elements * Float.SIZE_BYTES)
-                .order(ByteOrder.nativeOrder())
-                .asFloatBuffer()
-                .also { storage = it }
+        val current = storage
+        val buffer = if (current != null && current.buffer.capacity() >= elements) {
+            current.buffer
+        } else {
+            // The preceding tensor is closed. Free it before allocating a larger workspace.
+            close()
+            allocate(elements).also { storage = it }.buffer
+        }
         // A smaller request overwrites exactly its own region. ORT checks remaining(), including
         // the limit, when wrapping the direct buffer.
         buffer.clear()
@@ -29,8 +43,10 @@ internal class DetectionInputBuffer {
         return buffer
     }
 
-    fun release() {
+    override fun close() {
+        val previous = storage
         storage = null
+        previous?.close()
     }
 }
 
