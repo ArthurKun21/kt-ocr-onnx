@@ -93,7 +93,7 @@ class OcrBenchmark {
     }
 
     private fun memory(label: String) {
-        val heap = ManagementFactory.getMemoryMXBean().heapMemoryUsage.used
+        val heap = ManagementFactory.getMemoryMXBean().heapMemoryUsage
         val direct = ManagementFactory.getPlatformMXBeans(BufferPoolMXBean::class.java)
             .first { it.name == "direct" }.memoryUsed
         val rss = if (System.getProperty("os.name").startsWith("Windows")) {
@@ -102,6 +102,6 @@ class OcrBenchmark {
             ProcessBuilder("ps", "-o", "rss=", "-p", ProcessHandle.current().pid().toString())
                 .start().inputReader().use { it.readText().trim() }
         }
-        println("$label heapBytes=$heap directBytes=$direct rssKiB=$rss")
+        println("$label heapBytes=${heap.used} committedBytes=${heap.committed} directBytes=$direct rssKiB=$rss")
     }
 }
