@@ -22,7 +22,6 @@ import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import logcat.asLog
 import logcat.logcat
-import java.nio.FloatBuffer
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -180,32 +179,11 @@ public abstract class PaddleOcrDetectionBase(
         val resizeH = max((h * ratio / roundTo).roundToInt() * roundTo, roundTo)
         val resizeW = max((w * ratio / roundTo).roundToInt() * roundTo, roundTo)
 
-        // Resize
-        val resizedImage = inputImage.resizeTo(resizeH, resizeW)
-        val floatImage = try {
-            resizedImage.convertToFloat()
-        } finally {
-            resizedImage.close()
+        val buffer = if (resizeH == h && resizeW == w) {
+            detectionInput(inputImage, mean, std)
+        } else {
+            inputImage.resizeTo(resizeH, resizeW).use { detectionInput(it, mean, std) }
         }
-
-        val buffer = floatImage.use {
-            val buffer = FloatBuffer.allocate(CHANNELS * resizeH * resizeW)
-            // Service inputs are normalized to RGB before reaching the shared OCR pipeline.
-            // Apply ImageNet mean/std in RGB order.
-            for (c in 0 until CHANNELS) {
-                for (y in 0 until resizeH) {
-                    for (x in 0 until resizeW) {
-                        val pixel = floatImage.getPixel(y, x)
-                        val normalized = (pixel[c].toFloat() / 255.0f - mean[c]) / std[c]
-                        val index = c * resizeH * resizeW + y * resizeW + x
-                        buffer.put(index, normalized)
-                    }
-                }
-            }
-            buffer
-        }
-
-        buffer.rewind()
 
         val tensor = OnnxTensor.createTensor(
             env,

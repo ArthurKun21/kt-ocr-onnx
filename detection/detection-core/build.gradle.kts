@@ -2,6 +2,7 @@ import koo.buildlogic.MAVEN_PUBLISH_GROUP_ID
 
 plugins {
     id("koo.library.kmp")
+    id("koo.library.kmp.tests")
     id("koo.maven.publish")
 }
 
