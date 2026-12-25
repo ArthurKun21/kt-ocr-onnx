@@ -22,11 +22,11 @@ internal actual fun preprocessRecognitionImage(inputImage: CvImage, env: OrtEnvi
     val nativeImage = inputImage as? NativeMat
         ?: throw OCRImageProcessingException("Recognition requires an OpenCV-backed image")
 
-    val resizedImage = Mat()
-    val floatImage = Mat()
-    return try {
-        resize(nativeImage.mat, resizedImage, Size(resizedW, TARGET_HEIGHT))
-        resizedImage.convertTo(floatImage, CV_32FC3)
+    return Mat().use { floatImage ->
+        Mat().use { resizedImage ->
+            Size(resizedW, TARGET_HEIGHT).use { size -> resize(nativeImage.mat, resizedImage, size) }
+            resizedImage.convertTo(floatImage, CV_32FC3)
+        }
 
         val buffer = FloatBuffer.allocate(1 * CHANNELS * TARGET_HEIGHT * TARGET_WIDTH)
         floatImage.createIndexer<FloatIndexer>().use { indexer ->
@@ -47,9 +47,6 @@ internal actual fun preprocessRecognitionImage(inputImage: CvImage, env: OrtEnvi
             buffer,
             longArrayOf(1, CHANNELS.toLong(), TARGET_HEIGHT.toLong(), TARGET_WIDTH.toLong()),
         )
-    } finally {
-        resizedImage.close()
-        floatImage.close()
     }
 }
 

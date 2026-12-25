@@ -3,10 +3,7 @@ package com.github.arthurkun.koo.imaging
 import com.github.arthurkun.koo.DetectedResults
 import com.github.arthurkun.koo.InternalKtOcrONNXApi
 import com.github.arthurkun.koo.OCRException
-import com.github.arthurkun.koo.OCRImageDecodeException
 import com.github.arthurkun.koo.OCRImageProcessingException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import logcat.asLog
 import logcat.logcat
@@ -35,14 +32,13 @@ import org.bytedeco.opencv.global.opencv_imgproc.cvtColor
 import org.bytedeco.opencv.global.opencv_imgproc.getPerspectiveTransform
 import org.bytedeco.opencv.global.opencv_imgproc.warpPerspective
 import org.bytedeco.opencv.opencv_core.Mat
+import org.bytedeco.opencv.opencv_core.Scalar
 import kotlin.math.max
 import kotlin.math.sqrt
 import org.bytedeco.opencv.global.opencv_imgproc.resize as cvResize
 import org.bytedeco.opencv.opencv_core.Size as CvSize
 
 private const val TAG = "NativeMat"
-
-private val dispatcher = Dispatchers.Default
 
 /**
  * JVM implementation of [com.github.arthurkun.koo.imaging.NativeMat] using bytedeco OpenCV [Mat].
@@ -67,7 +63,6 @@ public actual class NativeMat public constructor(
 
     public actual override fun close() {
         try {
-            mat.release()
             mat.close()
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, TAG) {
@@ -191,9 +186,7 @@ public actual class NativeMat public constructor(
     }
 
     private fun convertTo(outputType: Int): NativeMat {
-        val result = Mat()
-        mat.convertTo(result, outputType)
-        return NativeMat(result, "$tag[converted]")
+        return NativeMat(tag = "$tag[converted]").populate { mat.convertTo(it.mat, outputType) }
     }
 
     public actual override fun resizeTo(targetHeight: Int, targetWidth: Int): NativeMat {
@@ -205,11 +198,7 @@ public actual class NativeMat public constructor(
 
         val result = Mat()
         try {
-            cvResize(
-                mat,
-                result,
-                CvSize(targetWidth, targetHeight),
-            )
+            CvSize(targetWidth, targetHeight).use { cvResize(mat, result, it) }
             if (result.empty()) {
                 throw OCRImageProcessingException(
                     "Resize produced an empty image: $tag",
@@ -219,7 +208,6 @@ public actual class NativeMat public constructor(
             logcat(LogPriority.ERROR, TAG) {
                 "Failed to resize mat: $tag ${e.asLog()}"
             }
-            result.release()
             result.close()
             throw if (e is OCRException) {
                 e
@@ -241,21 +229,11 @@ public actual class NativeMat public constructor(
             byteArray: ByteArray,
             isColor: Boolean,
             tag: String,
-        ): NativeMat = withContext(dispatcher) {
-            val bp = BytePointer(*byteArray)
-            try {
-                val buf = Mat(1, byteArray.size, CV_8UC1, bp)
-                val decoded = imdecode(buf, if (isColor) IMREAD_COLOR else IMREAD_GRAYSCALE)
-                buf.close()
-                if (decoded.empty()) {
-                    decoded.close()
-                    throw OCRImageDecodeException(
-                        "Decoded image is empty for tag: $tag",
-                    )
+        ): NativeMat = decodeImage(byteArray, tag) {
+            BytePointer(*byteArray).use { bp ->
+                Mat(1, byteArray.size, CV_8UC1, bp).use { buf ->
+                    NativeMat(imdecode(buf, if (isColor) IMREAD_COLOR else IMREAD_GRAYSCALE), tag)
                 }
-                NativeMat(decoded, tag)
-            } finally {
-                bp.close()
             }
         }
     }
@@ -285,55 +263,30 @@ public fun NativeMat.cropPerspective(box: DetectedResults): NativeMat {
 
     if (dstW <= 0 || dstH <= 0) return NativeMat(tag = "$tag[crop]")
 
-    val srcPts = Mat(4, 1, CV_32FC2)
-    val dstPts = Mat(4, 1, CV_32FC2)
-
-    srcPts.createIndexer<FloatIndexer>().use { idx ->
-        idx.put(0L, 0L, 0L, tl[0].toFloat())
-        idx.put(0L, 0L, 1L, tl[1].toFloat())
-        idx.put(1L, 0L, 0L, tr[0].toFloat())
-        idx.put(1L, 0L, 1L, tr[1].toFloat())
-        idx.put(2L, 0L, 0L, br[0].toFloat())
-        idx.put(2L, 0L, 1L, br[1].toFloat())
-        idx.put(3L, 0L, 0L, bl[0].toFloat())
-        idx.put(3L, 0L, 1L, bl[1].toFloat())
+    return NativeMat(tag = "$tag[crop]").populate { crop ->
+        Mat(4, 1, CV_32FC2).use { src ->
+            Mat(4, 1, CV_32FC2).use { dst ->
+                src.createIndexer<FloatIndexer>().use { idx ->
+                    pts.forEachIndexed { i, pt ->
+                        idx.put(i.toLong(), 0L, 0L, pt[0].toFloat())
+                        idx.put(i.toLong(), 0L, 1L, pt[1].toFloat())
+                    }
+                }
+                dst.createIndexer<FloatIndexer>().use { idx ->
+                    for (i in 0L..3L) {
+                        idx.put(i, 0L, 0L, if (i == 1L || i == 2L) (dstW - 1).toFloat() else 0f)
+                        idx.put(i, 0L, 1L, if (i >= 2L) (dstH - 1).toFloat() else 0f)
+                    }
+                }
+                getPerspectiveTransform(src, dst).use { transform ->
+                    CvSize(dstW, dstH).use { size ->
+                        Scalar().use { border ->
+                            warpPerspective(mat, crop.mat, transform, size, INTER_CUBIC, BORDER_REPLICATE, border)
+                        }
+                    }
+                }
+            }
+        }
+        if (dstH.toDouble() / dstW >= 1.5) rotate(crop.mat, crop.mat, ROTATE_90_COUNTERCLOCKWISE)
     }
-    dstPts.createIndexer<FloatIndexer>().use { idx ->
-        idx.put(0L, 0L, 0L, 0f)
-        idx.put(0L, 0L, 1L, 0f)
-        idx.put(1L, 0L, 0L, (dstW - 1).toFloat())
-        idx.put(1L, 0L, 1L, 0f)
-        idx.put(2L, 0L, 0L, (dstW - 1).toFloat())
-        idx.put(2L, 0L, 1L, (dstH - 1).toFloat())
-        idx.put(3L, 0L, 0L, 0f)
-        idx.put(3L, 0L, 1L, (dstH - 1).toFloat())
-    }
-
-    val transform = getPerspectiveTransform(srcPts, dstPts)
-    val result = Mat()
-    warpPerspective(
-        mat,
-        result,
-        transform,
-        CvSize(dstW, dstH),
-        INTER_CUBIC,
-        BORDER_REPLICATE,
-        org.bytedeco.opencv.opencv_core.Scalar(),
-    )
-
-    if (!result.empty() && result.cols() > 0 && result.rows().toDouble() / result.cols().toDouble() >= 1.5) {
-        val rotated = Mat()
-        rotate(result, rotated, ROTATE_90_COUNTERCLOCKWISE)
-        result.close()
-        srcPts.close()
-        dstPts.close()
-        transform.close()
-        return NativeMat(rotated, "$tag[crop]")
-    }
-
-    srcPts.close()
-    dstPts.close()
-    transform.close()
-
-    return NativeMat(result, "$tag[crop]")
 }

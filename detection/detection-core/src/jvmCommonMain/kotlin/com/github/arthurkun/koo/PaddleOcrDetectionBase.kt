@@ -24,6 +24,8 @@ import logcat.asLog
 import logcat.logcat
 import java.nio.FloatBuffer
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -192,15 +194,10 @@ public abstract class PaddleOcrDetectionBase(
             resizedImage.close()
         }
 
-        // Create NCHW buffer and fill with normalized values
-        val bufferSize = 1 * CHANNELS * resizeH * resizeW
-        val buffer = FloatBuffer.allocate(bufferSize)
-
-        // Hoisted out of the per-pixel loop: interface getters allocate on each access.
-        val mean = detectionModel.detMean
-        val std = detectionModel.detStd
-
-        try {
+        val buffer = floatImage.use {
+            val buffer = FloatBuffer.allocate(CHANNELS * resizeH * resizeW)
+            val mean = detectionModel.detMean
+            val std = detectionModel.detStd
             // Service inputs are normalized to RGB before reaching the shared OCR pipeline.
             // Apply ImageNet mean/std in RGB order.
             for (c in 0 until CHANNELS) {
@@ -213,8 +210,7 @@ public abstract class PaddleOcrDetectionBase(
                     }
                 }
             }
-        } finally {
-            floatImage.close()
+            buffer
         }
 
         buffer.rewind()
@@ -247,6 +243,43 @@ public abstract class PaddleOcrDetectionBase(
         srcH: Int,
         srcW: Int,
     ): List<DetectedResults>
+
+    internal fun candidate(
+        rectangle: DetectionRectangle,
+        mapH: Int,
+        mapW: Int,
+        srcH: Int,
+        srcW: Int,
+        scoreRegion: (ScoreRegion) -> Float,
+        refit: (List<DoubleArray>) -> DetectionRectangle,
+    ): DetectedResults? {
+        if (rectangle.shortSide < detectionModel.detMinSize) return null
+        val points = getMiniBoxPoints(rectangle.points)
+        val left = floor(points.minOf { it[0] }).toInt().coerceIn(0, mapW - 1)
+        val right = ceil(points.maxOf { it[0] }).toInt().coerceIn(0, mapW - 1)
+        val top = floor(points.minOf { it[1] }).toInt().coerceIn(0, mapH - 1)
+        val bottom = ceil(points.maxOf { it[1] }).toInt().coerceIn(0, mapH - 1)
+        if (left >= right || top >= bottom) return null
+        val shifted = points.map {
+            BoxPoint(
+                (it[0] - left).roundToInt().coerceIn(0, right - left),
+                (it[1] - top).roundToInt().coerceIn(0, bottom - top),
+            )
+        }
+        val score = scoreRegion(ScoreRegion(left, top, right - left + 1, bottom - top + 1, shifted))
+        if (score < detectionModel.detBoxThresh) return null
+        val expanded = unclipPolygon(points)
+        if (expanded.isEmpty()) return null
+        val fitted = refit(expanded)
+        if (fitted.shortSide < detectionModel.detMinSize + 2) return null
+        val scaled = getMiniBoxPoints(fitted.points).map {
+            BoxPoint(
+                (it[0] / mapW * srcW).roundToInt().coerceIn(0, srcW),
+                (it[1] / mapH * srcH).roundToInt().coerceIn(0, srcH),
+            )
+        }
+        return DetectedResults(scaled, score)
+    }
 
     /**
      * Sorts 4 rectangle corner points into clockwise order:
@@ -369,3 +402,7 @@ public abstract class PaddleOcrDetectionBase(
 }
 
 private const val TAG = "PaddleOcrDetection"
+
+internal class DetectionRectangle(val shortSide: Float, val points: List<DoubleArray>)
+
+internal class ScoreRegion(val x: Int, val y: Int, val width: Int, val height: Int, val points: List<BoxPoint>)

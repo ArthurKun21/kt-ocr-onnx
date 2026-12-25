@@ -61,6 +61,26 @@ abstract class PaddleOcrDetectionServiceTestBase {
     }
 
     @Test
+    fun contoursBeyondCandidateLimitAreDiscarded() = runTest {
+        val bytes = loadTestResourceBytes("pipeline/lines.png")
+        val limited = object : DetectionModel by BaseDetectionModel {
+            override val id = "limited"
+            override val detMaxCandidates = 1
+        }
+        assertTrue(detectionService.detectText(bytes).size >= 2)
+        repeat(3) {
+            assertTrue(detectionService.detectText(bytes, limited).size <= 1)
+        }
+    }
+
+    @Test
+    fun emptyAndInvalidInputsAreDecodeErrors() = runTest {
+        for (bytes in listOf(byteArrayOf(), byteArrayOf(1, 2, 3))) {
+            assertFailsWith<OCRImageDecodeException> { detectionService.detectText(bytes) }
+        }
+    }
+
+    @Test
     fun testDetectReturnsBoxes() = runTest {
         for (testCase in loadDetectionTestCases()) {
             val boxes = detectionService.detectText(loadTestResourceBytes(testCase.imagePath))
