@@ -13,13 +13,17 @@ import com.github.arthurkun.koo.recognition.v5.base.V5BaseRecognitionModel
 import com.github.arthurkun.koo.recognition.v5.kr.V5KrRecognitionModel
 import kotlinx.coroutines.test.runTest
 import org.bytedeco.opencv.global.opencv_core.CV_8UC3
+import org.bytedeco.opencv.global.opencv_core.CV_8UC2
 import org.bytedeco.opencv.global.opencv_core.ROTATE_90_CLOCKWISE
 import org.bytedeco.opencv.global.opencv_core.rotate
+import org.bytedeco.opencv.global.opencv_imgproc.COLOR_BGR2BGRA
+import org.bytedeco.opencv.global.opencv_imgproc.cvtColor
 import org.bytedeco.opencv.opencv_core.Mat
 import org.bytedeco.opencv.opencv_core.Scalar
 import java.nio.file.Files
 import java.nio.file.Paths
 import kotlin.test.Test
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 @OptIn(InternalKtOcrONNXApi::class)
@@ -72,6 +76,27 @@ class PaddleOcrServiceJvmTest : PaddleOcrServiceTestBase() {
         assertTrue("Gate of Skye" in english.text)
         val korean = paddleOcrService.recognizeText(loadTestResourceBytes("pipeline/korean.png"), V5KrRecognitionModel)
         assertThat(korean.text.trim()).isEqualTo("안녕하세요")
+    }
+
+    @Test
+    fun recognitionConvertsGrayscaleAndBgraAndRejectsTwoChannels() = runTest {
+        val bytes = loadTestResourceBytes(defaultOcrTestCase().imagePath)
+        val api = paddleOcrService as JvmOcrApi
+        NativeMat.fromByteArray(bytes, false).use { gray ->
+            assertTrue("Gate of Skye" in api.recognizeText(gray.mat).text)
+            assertThat(gray.mat.channels()).isEqualTo(1)
+        }
+        NativeMat.fromByteArray(bytes, true).use { color ->
+            Mat().use { bgra ->
+                cvtColor(color.mat, bgra, COLOR_BGR2BGRA)
+                assertThat(api.recognizeText(bgra).text).isEqualTo(api.recognizeText(color.mat).text)
+                assertThat(bgra.channels()).isEqualTo(4)
+            }
+        }
+        Mat(48, 100, CV_8UC2).use { unsupported ->
+            assertFailsWith<OCRImageProcessingException> { api.recognizeText(unsupported) }
+            assertTrue(!unsupported.empty())
+        }
     }
 
     @Test

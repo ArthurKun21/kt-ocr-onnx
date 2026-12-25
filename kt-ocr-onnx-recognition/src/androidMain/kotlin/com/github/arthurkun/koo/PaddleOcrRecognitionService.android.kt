@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import com.github.arthurkun.koo.imaging.CvImage
+import com.github.arthurkun.koo.imaging.initializeOpenCvRuntime
 import com.github.arthurkun.koo.imaging.withBgrCvImageFromBitmap
 import com.github.arthurkun.koo.imaging.withCvImageFromByteArray
 import com.github.arthurkun.koo.imaging.withCvImageFromMat
@@ -18,6 +19,10 @@ public actual class PaddleOcrRecognitionService public constructor(
     private val recognitionModel: RecognitionModel = BaseRecognitionModel,
     private val recognitionModelCachePolicy: RecognitionModelCachePolicy = RecognitionModelCachePolicy.KEEP_IN_MEMORY,
 ) : AndroidRecognitionApi {
+
+    init {
+        initializeOpenCvRuntime()
+    }
 
     private val context: Context = platformContext.applicationContext ?: platformContext
     private val recognitions = RecognitionModelManager(recognitionModelCachePolicy)

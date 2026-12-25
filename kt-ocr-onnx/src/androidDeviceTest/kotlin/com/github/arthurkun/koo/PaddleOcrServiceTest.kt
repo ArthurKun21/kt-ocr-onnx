@@ -12,6 +12,7 @@ import assertk.assertions.isGreaterThan
 import assertk.assertions.isNotNull
 import com.github.arthurkun.koo.detection.DetectionModel
 import com.github.arthurkun.koo.detection.DetectionModelCachePolicy
+import com.github.arthurkun.koo.imaging.withRgbCvImageFromBitmap
 import com.github.arthurkun.koo.recognition.RecognitionModel
 import com.github.arthurkun.koo.recognition.RecognitionModelCachePolicy
 import kotlinx.coroutines.test.runTest
@@ -31,7 +32,6 @@ class PaddleOcrServiceTest : PaddleOcrServiceTestBase() {
         @JvmStatic
         @BeforeClass
         fun setUpClass() {
-            initOpenCV()
             context = InstrumentationRegistry.getInstrumentation().targetContext
         }
     }
@@ -67,6 +67,29 @@ class PaddleOcrServiceTest : PaddleOcrServiceTestBase() {
     @After
     override fun tearDown() {
         super.tearDown()
+    }
+
+    @Test
+    fun bitmapColorOrderMatchesEncodedInput() = runTest {
+        val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        try {
+            bitmap.setPixel(0, 0, android.graphics.Color.rgb(231, 40, 9))
+            withRgbCvImageFromBitmap(bitmap) {
+                assertThat(it.getPixel(0, 0).toList()).isEqualTo(listOf(231.0, 40.0, 9.0))
+            }
+            assertThat(bitmap.isRecycled).isEqualTo(false)
+        } finally {
+            bitmap.recycle()
+        }
+        val bytes = loadTestResourceBytes("pipeline/lines.png")
+        val lines = loadImageBitmap("pipeline/lines.png")
+        try {
+            val api = paddleOcrService as AndroidOcrApi
+            assertThat(api.detectText(lines).map { it.points }).isEqualTo(api.detectText(bytes).map { it.points })
+            assertThat(api.detectAndRecognizeText(lines).map { it.text }).isEqualTo(listOf("NORTH", "SOUTH"))
+        } finally {
+            lines.recycle()
+        }
     }
 
     @Test

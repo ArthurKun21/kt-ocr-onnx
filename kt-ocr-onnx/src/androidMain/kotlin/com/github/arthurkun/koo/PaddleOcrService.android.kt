@@ -9,6 +9,7 @@ import com.github.arthurkun.koo.detection.base.BaseDetectionModel
 import com.github.arthurkun.koo.imaging.CvImage
 import com.github.arthurkun.koo.imaging.NativeMat
 import com.github.arthurkun.koo.imaging.cropPerspective
+import com.github.arthurkun.koo.imaging.initializeOpenCvRuntime
 import com.github.arthurkun.koo.imaging.withBgrCvImage
 import com.github.arthurkun.koo.imaging.withBgrCvImageFromBitmap
 import com.github.arthurkun.koo.imaging.withCvImageFromByteArray
@@ -38,6 +39,10 @@ public actual class PaddleOcrService public constructor(
     private val detectionModel: DetectionModel = BaseDetectionModel,
     private val detectionModelCachePolicy: DetectionModelCachePolicy = DetectionModelCachePolicy.KEEP_IN_MEMORY,
 ) : AndroidOcrApi {
+
+    init {
+        initializeOpenCvRuntime()
+    }
 
     private val context: Context = platformContext.applicationContext ?: platformContext
 

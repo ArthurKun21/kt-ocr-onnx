@@ -21,11 +21,20 @@ internal actual fun preprocessRecognitionImage(inputImage: CvImage, env: OrtEnvi
     val nativeImage = inputImage as? NativeMat
         ?: throw OCRImageProcessingException("Recognition requires an OpenCV-backed image")
 
+    if (nativeImage.mat.depth() != CvType.CV_8U && nativeImage.mat.depth() != CvType.CV_32F) {
+        throw OCRImageProcessingException("Expected an 8-bit or float image")
+    }
     val floatImage = Mat()
     return try {
         val resizedImage = Mat()
         try {
             Imgproc.resize(nativeImage.mat, resizedImage, Size(resizedW.toDouble(), TARGET_HEIGHT.toDouble()))
+            when (resizedImage.channels()) {
+                1 -> Imgproc.cvtColor(resizedImage, resizedImage, Imgproc.COLOR_GRAY2BGR)
+                3 -> Unit
+                4 -> Imgproc.cvtColor(resizedImage, resizedImage, Imgproc.COLOR_BGRA2BGR)
+                else -> throw OCRImageProcessingException("Expected a grayscale, BGR or BGRA image")
+            }
             resizedImage.convertTo(floatImage, CvType.CV_32FC3)
         } finally {
             resizedImage.release()

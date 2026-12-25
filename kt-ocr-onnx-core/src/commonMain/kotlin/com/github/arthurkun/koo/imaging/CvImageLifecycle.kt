@@ -52,13 +52,10 @@ public suspend fun <T> withRgbCvImageFromByteArray(
     byteArray: ByteArray,
     tag: String = "ocr_input",
     block: suspend (CvImage) -> T,
-): T {
-    val image = CvImage.fromByteArray(byteArray, isColor = true, tag = tag)
-    return try {
-        withRgbCvImage(image, block)
-    } finally {
-        image.close()
-    }
+): T = withContext(Dispatchers.Default) {
+    CvImage.fromByteArray(byteArray, isColor = true, tag = tag)
+        .use { it.toRgbCvImage() }
+        .use { block(it) }
 }
 
 @InternalKtOcrONNXApi

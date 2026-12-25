@@ -63,6 +63,9 @@ public actual class NativeMat public constructor(
             )
         }
 
+        if (mat.depth() != CvType.CV_8U && mat.depth() != CvType.CV_32F) {
+            throw OCRImageProcessingException("Expected an 8-bit or float image: $tag")
+        }
         val rgbMat = Mat()
         return try {
             when (mat.channels()) {

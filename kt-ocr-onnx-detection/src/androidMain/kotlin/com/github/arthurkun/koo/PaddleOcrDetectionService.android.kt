@@ -7,6 +7,7 @@ import com.github.arthurkun.koo.detection.DetectionModel
 import com.github.arthurkun.koo.detection.DetectionModelCachePolicy
 import com.github.arthurkun.koo.detection.base.BaseDetectionModel
 import com.github.arthurkun.koo.imaging.CvImage
+import com.github.arthurkun.koo.imaging.initializeOpenCvRuntime
 import com.github.arthurkun.koo.imaging.withRgbCvImageFromBitmap
 import com.github.arthurkun.koo.imaging.withRgbCvImageFromByteArray
 import com.github.arthurkun.koo.imaging.withRgbCvImageFromMat
@@ -18,6 +19,10 @@ public actual class PaddleOcrDetectionService public constructor(
     private val detectionModel: DetectionModel = BaseDetectionModel,
     private val detectionModelCachePolicy: DetectionModelCachePolicy = DetectionModelCachePolicy.KEEP_IN_MEMORY,
 ) : AndroidDetectionApi {
+
+    init {
+        initializeOpenCvRuntime()
+    }
 
     private val context: Context = platformContext.applicationContext ?: platformContext
     private val detections = DetectionModelManager(detectionModelCachePolicy, createDetection = ::PaddleOcrDetection)
