@@ -20,8 +20,6 @@ import org.opencv.core.Size
 import org.opencv.geometry.Geometry
 import org.opencv.imgcodecs.Imgcodecs
 import org.opencv.imgproc.Imgproc
-import kotlin.math.max
-import kotlin.math.sqrt
 
 private const val TAG = "NativeMat"
 
@@ -231,25 +229,7 @@ public actual class NativeMat public constructor(
 
 @InternalKtOcrONNXApi
 public fun NativeMat.cropPerspective(box: DetectedResults): NativeMat {
-    val pts = box.points.map { pt ->
-        doubleArrayOf(
-            pt.x.toDouble().coerceIn(0.0, width.toDouble()),
-            pt.y.toDouble().coerceIn(0.0, height.toDouble()),
-        )
-    }
-
-    val tl = pts[0]
-    val tr = pts[1]
-    val br = pts[2]
-    val bl = pts[3]
-
-    val widthTop = sqrt((tr[0] - tl[0]) * (tr[0] - tl[0]) + (tr[1] - tl[1]) * (tr[1] - tl[1]))
-    val widthBot = sqrt((br[0] - bl[0]) * (br[0] - bl[0]) + (br[1] - bl[1]) * (br[1] - bl[1]))
-    val dstW = max(widthTop, widthBot).toInt()
-
-    val heightLeft = sqrt((bl[0] - tl[0]) * (bl[0] - tl[0]) + (bl[1] - tl[1]) * (bl[1] - tl[1]))
-    val heightRight = sqrt((br[0] - tr[0]) * (br[0] - tr[0]) + (br[1] - tr[1]) * (br[1] - tr[1]))
-    val dstH = max(heightLeft, heightRight).toInt()
+    val (pts, dstW, dstH) = cropGeometry(box)
 
     if (dstW <= 0 || dstH <= 0) return NativeMat(tag = "$tag[crop]")
 
