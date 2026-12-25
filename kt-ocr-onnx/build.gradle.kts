@@ -9,7 +9,6 @@ plugins {
     id("koo.library.kmp.tests")
     id("koo.compose")
     id("koo.maven.publish")
-    id("koo.opencv.jvm.platform")
 }
 
 kotlin {
@@ -42,28 +41,9 @@ kotlin {
 
         val jvmCommonMain = create("jvmCommonMain") {
             dependsOn(commonMain.get())
-            dependencies {
-                // Shared sources require ORT symbols, but the concrete runtime must be
-                // target-specific to avoid packaging both JVM and Android artifacts.
-                compileOnly(libs.onnxruntime.jvm)
-                implementation(libs.clipper2.java)
-            }
         }
-
-        androidMain {
-            dependsOn(jvmCommonMain)
-            dependencies {
-                implementation(libs.onnxruntime.android)
-                implementation(libs.opencv.android)
-            }
-        }
-
-        jvmMain {
-            dependsOn(jvmCommonMain)
-            dependencies {
-                implementation(libs.onnxruntime.jvm)
-            }
-        }
+        androidMain.get().dependsOn(jvmCommonMain)
+        jvmMain.get().dependsOn(jvmCommonMain)
 
         // Share test assets with jvmTest via classpath resources and Android device tests via assets.
         jvmTest {
@@ -124,6 +104,6 @@ mavenPublishing {
 
     pom {
         name.set("Kt OCR ONNX")
-        description.set("Kotlin Multiplatform OCR library using PaddleOCR v5 ONNX models.")
+        description.set("Kotlin Multiplatform OCR library using PaddleOCR v6 ONNX models.")
     }
 }

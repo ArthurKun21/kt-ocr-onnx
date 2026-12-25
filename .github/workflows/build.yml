@@ -8,13 +8,14 @@ on:
       - 'build-logic/**'
       - 'detection/**'
       - 'gradle/**'
+      - 'integration/jvm-consumer/**'
       - 'kt-ocr-onnx/**'
       - 'kt-ocr-onnx-core/**'
       - 'kt-ocr-onnx-detection/**'
       - 'kt-ocr-onnx-recognition/**'
       - 'recognition/**'
       - 'build.gradle.kts'
-      - 'gralde.properties'
+      - 'gradle.properties'
       - 'gradlew'
       - 'gradlew.bat'
       - 'settings.gradle.kts'
@@ -24,13 +25,14 @@ on:
       - 'build-logic/**'
       - 'detection/**'
       - 'gradle/**'
+      - 'integration/jvm-consumer/**'
       - 'kt-ocr-onnx/**'
       - 'kt-ocr-onnx-core/**'
       - 'kt-ocr-onnx-detection/**'
       - 'kt-ocr-onnx-recognition/**'
       - 'recognition/**'
       - 'build.gradle.kts'
-      - 'gralde.properties'
+      - 'gradle.properties'
       - 'gradlew'
       - 'gradlew.bat'
       - 'settings.gradle.kts'
@@ -66,7 +68,7 @@ jobs:
 
       - name: Compile Kt-OCR-ONNX Android
         run: |
-          ./gradlew :kt-ocr-onnx:compileAndroidMain --parallel
+          ./gradlew :kt-ocr-onnx:compileAndroidMain :kt-ocr-onnx:testAndroidHostTest --parallel
 
       # - name: Upload artifacts
       #   uses: actions/upload-artifact@v7
@@ -105,6 +107,14 @@ jobs:
         if: ${{ always() && !cancelled() }}
         run: |
           ./gradlew :kt-ocr-onnx:jvmTest :kt-ocr-onnx-detection:jvmTest :kt-ocr-onnx-recognition:jvmTest
+
+      - name: Test the published JVM library in an independent build
+        shell: bash
+        run: |
+          ./gradlew publishKotlinMultiplatformPublicationToMavenLocal publishJvmPublicationToMavenLocal \
+            -Pversion=consumer-test "-Dmaven.repo.local=$GITHUB_WORKSPACE/build/consumer-repo" --no-configuration-cache
+          ./gradlew -p integration/jvm-consumer jvmTest
+          ./gradlew -p integration/jvm-consumer jvmTest -PpomOnly
 
   Test-Android:
     timeout-minutes: 15

@@ -24,7 +24,7 @@ kotlin {
         jvmMain.get().dependsOn(jvmCommonMain)
 
         androidMain.dependencies {
-            implementation(libs.opencv.android)
+            api(libs.opencv.android)
         }
     }
 }

@@ -3,7 +3,6 @@ import koo.buildlogic.MAVEN_PUBLISH_GROUP_ID
 plugins {
     id("koo.library.kmp")
     id("koo.maven.publish")
-    id("koo.opencv.jvm.platform")
 }
 
 kotlin {
@@ -30,7 +29,6 @@ kotlin {
             dependsOn(jvmCommonMain)
             dependencies {
                 implementation(libs.onnxruntime.android)
-                implementation(libs.opencv.android)
             }
         }
 
