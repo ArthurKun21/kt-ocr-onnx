@@ -121,34 +121,21 @@ public abstract class PaddleOcrDetectionBase(
         val (inputTensor, resizeH, resizeW) = preprocessImage(inputImage, env)
 
         // Run inference
-        val output = try {
-            session.run(mapOf("x" to inputTensor))
-        } finally {
-            inputTensor.close()
-        }
-
-        val probMap = try {
-            val rawOutput = output.get(0).value as? Array<*>
-                ?: throw OCRModelOutputException(
-                    "Unexpected detection output type",
-                )
-            val batch = rawOutput.firstOrNull() as? Array<*>
-                ?: throw OCRModelOutputException(
-                    "Detection output missing batch dimension",
-                )
-            val channel = batch.firstOrNull() as? Array<*>
-                ?: throw OCRModelOutputException(
-                    "Detection output missing channel dimension",
-                )
-
-            Array(channel.size) { rowIndex ->
-                channel[rowIndex] as? FloatArray
-                    ?: throw OCRModelOutputException(
-                        "Detection output row is not FloatArray at index $rowIndex",
-                    )
+        val probMap = inputTensor.use { tensor ->
+            session.run(mapOf("x" to tensor)).use { output ->
+                val raw = output.get(0) as? OnnxTensor
+                    ?: throw OCRModelOutputException("Expected a detection tensor")
+                val shape = raw.info.shape
+                if (!shape.contentEquals(longArrayOf(1, 1, resizeH.toLong(), resizeW.toLong()))) {
+                    throw OCRModelOutputException("Unexpected detection shape: ${shape.contentToString()}")
+                }
+                val batch = (raw.value as? Array<*>)?.singleOrNull() as? Array<*>
+                val rows = batch?.singleOrNull() as? Array<*>
+                    ?: throw OCRModelOutputException("Invalid detection output")
+                Array(resizeH) { index ->
+                    rows[index] as? FloatArray ?: throw OCRModelOutputException("Expected float detection rows")
+                }
             }
-        } finally {
-            output.close()
         }
 
         // Postprocess with DB algorithm
@@ -176,13 +163,20 @@ public abstract class PaddleOcrDetectionBase(
         // DetResizeForTest with limit_type="max" semantics, mirroring the Python inference driver
         // default (tools/infer/utility.py: det_limit_side_len=960, det_limit_type="max").
         val limitSideLen = detectionModel.detLimitSideLen
+        val roundTo = detectionModel.detRoundTo
+        val mean = detectionModel.detMean
+        val std = detectionModel.detStd
+        if (limitSideLen <= 0 || roundTo <= 0 || mean.size != CHANNELS || std.size != CHANNELS ||
+            mean.any { !it.isFinite() } || std.any { !it.isFinite() || it <= 0f }
+        ) {
+            throw OCRImageProcessingException("Invalid detection resize or normalization parameters")
+        }
         val ratio = if (max(h, w) > limitSideLen) {
             limitSideLen.toFloat() / max(h, w).toFloat()
         } else {
             1.0f
         }
 
-        val roundTo = detectionModel.detRoundTo
         val resizeH = max((h * ratio / roundTo).roundToInt() * roundTo, roundTo)
         val resizeW = max((w * ratio / roundTo).roundToInt() * roundTo, roundTo)
 
@@ -196,8 +190,6 @@ public abstract class PaddleOcrDetectionBase(
 
         val buffer = floatImage.use {
             val buffer = FloatBuffer.allocate(CHANNELS * resizeH * resizeW)
-            val mean = detectionModel.detMean
-            val std = detectionModel.detStd
             // Service inputs are normalized to RGB before reaching the shared OCR pipeline.
             // Apply ImageNet mean/std in RGB order.
             for (c in 0 until CHANNELS) {

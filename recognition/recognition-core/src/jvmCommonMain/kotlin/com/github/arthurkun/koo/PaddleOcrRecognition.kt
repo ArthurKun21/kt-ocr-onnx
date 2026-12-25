@@ -74,7 +74,7 @@ import logcat.logcat
  * - **Input shape**: (1, 3, 48, 320) - (batch, channels, height, width)
  * - **Input range**: [-1, 1] normalized float values
  * - **Output shape**: (1, sequence_length, num_classes)
- * - **Output**: Log probabilities for each character class at each timestep
+ * - **Output**: Softmax probabilities for each character class at each timestep
  */
 @InternalKtOcrONNXApi
 public class PaddleOcrRecognition public constructor(
@@ -205,22 +205,20 @@ public class PaddleOcrRecognition public constructor(
         val inputTensor = preprocessRecognitionImage(inputImage, env)
 
         // Run inference
-        val output = try {
-            session.run(mapOf("x" to inputTensor))
-        } finally {
-            inputTensor.close()
-        }
-
-        return try {
-            val outputTensor = output.get(0).value as? Array<*>
-                ?: throw OCRModelOutputException(
-                    "Unexpected recognition output type",
-                )
-
-            // Decode result using CTC decoding
-            ctcDecode(outputTensor, dictionary)
-        } finally {
-            output.close()
+        return inputTensor.use { tensor ->
+            session.run(mapOf("x" to tensor)).use { output ->
+                val result = output.get(0) as? OnnxTensor
+                    ?: throw OCRModelOutputException("Expected a recognition tensor")
+                val shape = result.info.shape
+                if (shape.size != 3 || shape[0] != 1L || shape[1] <= 0L || shape[2] != dictionary.size.toLong()) {
+                    throw OCRModelOutputException(
+                        "Expected [1, steps, ${dictionary.size}] recognition output, got ${shape.contentToString()}",
+                    )
+                }
+                val values = result.value as? Array<*>
+                    ?: throw OCRModelOutputException("Unexpected recognition output type")
+                ctcDecode(values, dictionary)
+            }
         }
     }
 
@@ -239,7 +237,6 @@ public class PaddleOcrRecognition public constructor(
      * @param dictionary Character dictionary (index -> character)
      * @return Decoded text string
      */
-    @Suppress("UNCHECKED_CAST")
     private fun ctcDecode(output: Array<*>, dictionary: Map<Int, String>): RecognitionResult {
         val charList = mutableListOf<String>()
         val confidences = mutableListOf<Float>()
@@ -253,8 +250,8 @@ public class PaddleOcrRecognition public constructor(
         var prevIdx = -1
 
         for (timestepRaw in batchOutput) {
-            val timestep = timestepRaw as? FloatArray ?: continue
-            if (timestep.isEmpty()) continue
+            val timestep = timestepRaw as? FloatArray
+                ?: throw OCRModelOutputException("Expected float recognition probabilities")
 
             // Find the index with maximum logit (argmax)
             var maxIdx = 0
@@ -268,10 +265,9 @@ public class PaddleOcrRecognition public constructor(
 
             // CTC decoding: skip blanks (0) and consecutive duplicates
             if (maxIdx != prevIdx && maxIdx != 0) {
-                dictionary[maxIdx]?.let { char ->
-                    charList.add(char)
-                    confidences.add(maxVal)
-                }
+                val char = dictionary[maxIdx] ?: throw OCRModelOutputException("Unknown dictionary index $maxIdx")
+                charList.add(char)
+                confidences.add(maxVal)
             }
 
             prevIdx = maxIdx

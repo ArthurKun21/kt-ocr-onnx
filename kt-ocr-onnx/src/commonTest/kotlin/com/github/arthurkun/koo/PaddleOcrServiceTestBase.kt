@@ -172,6 +172,17 @@ abstract class PaddleOcrServiceTestBase {
     }
 
     @Test
+    fun emptyAndMismatchedDictionariesFailExplicitly() = runTest {
+        val bytes = loadTestResourceBytes(defaultOcrTestCase().imagePath)
+        fun dictionary(text: String) = object : RecognitionModel by BaseRecognitionModel {
+            override val id = "dictionary-$text"
+            override suspend fun loadDictionaryBytes(): ByteArray = text.encodeToByteArray()
+        }
+        assertFailsWith<OCRInitializationException> { paddleOcrService.recognizeText(bytes, dictionary("")) }
+        assertFailsWith<OCRModelOutputException> { paddleOcrService.recognizeText(bytes, dictionary("A")) }
+    }
+
+    @Test
     fun failedSessionCreationDoesNotAffectOtherModels() = runTest {
         val bytes = loadTestResourceBytes(defaultOcrTestCase().imagePath)
         val service = createPaddleOcrService()
