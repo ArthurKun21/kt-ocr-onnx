@@ -61,6 +61,38 @@ abstract class PaddleOcrDetectionServiceTestBase {
     }
 
     @Test
+    fun reentrantCloseDuringPreprocessingDoesNotInvalidateTheActiveSession() = runTest {
+        val bytes = loadTestResourceBytes(defaultDetectionTestCase().imagePath)
+        val detector = object : DetectionModel by BaseDetectionModel {
+            override val id = "close-during-normalization"
+            override val detMean: FloatArray
+                get() {
+                    detectionService.close()
+                    return BaseDetectionModel.detMean
+                }
+        }
+        assertThat(detectionService.detectText(bytes, detector)).isNotEmpty()
+        assertFailsWith<OCRClosedException> { detectionService.detectText(bytes) }
+    }
+
+    @Test
+    fun failedPostprocessingReleasesTemporariesAndCanRetry() = runTest {
+        val bytes = loadTestResourceBytes(defaultDetectionTestCase().imagePath)
+        var fail = true
+        val detector = object : DetectionModel by BaseDetectionModel {
+            override val id = "fail-during-postprocessing"
+            override val detThresh: Float
+                get() {
+                    if (fail) error("injected failure after mask allocation")
+                    return BaseDetectionModel.detThresh
+                }
+        }
+        assertFailsWith<OCRInferenceException> { detectionService.detectText(bytes, detector) }
+        fail = false
+        assertThat(detectionService.detectText(bytes, detector)).isNotEmpty()
+    }
+
+    @Test
     fun contoursBeyondCandidateLimitAreDiscarded() = runTest {
         val bytes = loadTestResourceBytes("pipeline/lines.png")
         val limited = object : DetectionModel by BaseDetectionModel {
