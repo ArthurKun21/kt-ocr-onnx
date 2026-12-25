@@ -2,6 +2,7 @@ import koo.buildlogic.libs
 import koo.buildlogic.moduleWithVersion
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.artifacts.ModuleDependency
 import org.gradle.kotlin.dsl.configure
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 
@@ -18,15 +19,12 @@ class OpencvJvmConventionPlugin : Plugin<Project> {
 
                 sourceSets.apply {
                     jvmMain.dependencies {
-                        // Presets ship Java classes in the main jar and native libs in
-                        // platform-classified jars; bare `opencv` only transitively pulls
-                        // the javacpp/openblas main jars, so every preset needs its
-                        // host-classified native jar on the runtime classpath.
-                        val host = jvmClassifier()
-                        for (preset in listOf("javacpp-jvm", "openblas-jvm", "opencv-jvm")) {
+                        // Mat is part of the consumer API. A POM cannot select the consumer's
+                        // OS, so include just the desktop classifiers common to all three presets.
+                        api(libs.moduleWithVersion("opencv-jvm"))
+                        for (preset in presets) {
                             val module = libs.moduleWithVersion(preset)
-                            implementation(module)
-                            implementation("${module}:${presetClassifier(preset, host)}")
+                            for (platform in desktopPlatforms) runtimeOnly("$module:$platform")
                         }
                     }
                 }
@@ -35,32 +33,22 @@ class OpencvJvmConventionPlugin : Plugin<Project> {
     }
 }
 
-// Desktop platforms each preset publishes natives for at the versions pinned in
-// libs.versions.toml; javacpp covers more platforms than the presets built on it.
-// Revisit these sets when bumping javacv/javacpp/openblas.
-private val presetPlatforms: Map<String, Set<String>> = mapOf(
-    "javacpp-jvm" to setOf(
-        "windows-x86_64", "windows-arm64",
-        "macosx-x86_64", "macosx-arm64",
-        "linux-x86_64", "linux-arm64", "linux-ppc64le", "linux-riscv64",
-    ),
-    "openblas-jvm" to setOf(
-        "windows-x86_64", "macosx-x86_64", "macosx-arm64", "linux-x86_64", "linux-arm64",
-    ),
-    "opencv-jvm" to setOf(
-        "windows-x86_64", "macosx-x86_64", "macosx-arm64", "linux-x86_64", "linux-arm64",
-    ),
+private val presets = listOf("javacpp-jvm", "openblas-jvm", "opencv-jvm")
+private val desktopPlatforms = listOf(
+    "windows-x86_64", "macosx-x86_64", "macosx-arm64", "linux-x86_64", "linux-arm64",
 )
 
-private fun presetClassifier(preset: String, host: String): String {
-    val supported = presetPlatforms.getValue(preset)
-    if (host !in supported) {
-        error(
-            "No JVM natives of '$preset' are published for this host ($host). " +
-                "Published classifiers: ${supported.sorted().joinToString()}",
-        )
+// Keep test downloads local to the host without leaking that choice into publication metadata.
+internal fun Project.useHostOpenCvForTests() {
+    val host = jvmClassifier()
+    check(host in desktopPlatforms) { "No OpenCV natives for $host; supported: $desktopPlatforms" }
+    val testJars = presets.flatMap { preset ->
+        val module = libs.moduleWithVersion(preset)
+        listOf(module, "$module:$host").map { dependencies.create(it) as ModuleDependency }
     }
-    return host
+    val natives = configurations.detachedConfiguration(*testJars.toTypedArray()).apply { isTransitive = false }
+    configurations.named("jvmTestRuntimeClasspath") { exclude(mapOf("group" to "org.bytedeco")) }
+    dependencies.add("jvmTestRuntimeOnly", files(natives))
 }
 
 private fun jvmClassifier(): String {

@@ -8,50 +8,44 @@ import kotlinx.coroutines.sync.withLock
 
 @InternalKtOcrONNXApi
 public class RecognitionModelManager public constructor(
-    private val scope: CoroutineScope,
     private val cachePolicy: RecognitionModelCachePolicy,
-    private val isOpen: () -> Boolean,
+    private val isOpen: () -> Boolean = { true },
 ) {
+    @Suppress("UNUSED_PARAMETER")
+    public constructor(
+        scope: CoroutineScope,
+        cachePolicy: RecognitionModelCachePolicy,
+        isOpen: () -> Boolean,
+    ) : this(cachePolicy, isOpen)
+
     private val mutex = Mutex()
     private val cachedRecognitions = mutableMapOf<String, PaddleOcrRecognition>()
+    private val lifetime = OcrLifetime {
+        cachedRecognitions.values.forEach { it.close() }
+        cachedRecognitions.clear()
+    }
 
     public suspend fun <T> withRecognition(
         recognitionModel: RecognitionModel,
         block: suspend (PaddleOcrRecognition) -> T,
-    ): T {
+    ): T = lifetime.withRequest {
+        if (!isOpen()) throw OCRClosedException("OCR service is already closed")
         if (cachePolicy == RecognitionModelCachePolicy.LOAD_EACH_TIME) {
+            PaddleOcrRecognition(recognitionModel).use { block(it) }
+        } else {
             val recognition = mutex.withLock {
-                checkOpen()
-                createRecognition(recognitionModel)
+                cachedRecognitions.getOrPut(recognitionModel.id) { PaddleOcrRecognition(recognitionModel) }
             }
-            return try {
-                block(recognition)
-            } finally {
-                recognition.closeSuspending()
-            }
-        }
-
-        val recognition = mutex.withLock {
-            checkOpen()
-            cachedRecognitions.getOrPut(recognitionModel.id) {
-                createRecognition(recognitionModel)
-            }
-        }
-        return block(recognition)
-    }
-
-    public suspend fun close() {
-        mutex.withLock {
-            cachedRecognitions.values.forEach { it.closeSuspending() }
-            cachedRecognitions.clear()
+            block(recognition)
         }
     }
 
-    private fun createRecognition(recognitionModel: RecognitionModel): PaddleOcrRecognition {
-        return PaddleOcrRecognition(scope, recognitionModel)
-    }
+    public suspend fun close(): Unit = closeWhenIdle()
 
-    private fun checkOpen() {
+    public fun closeWhenIdle(): Unit = lifetime.close()
+
+    public fun checkOpen() {
+        lifetime.checkOpen()
         if (!isOpen()) {
             throw OCRClosedException("OCR service is already closed")
         }

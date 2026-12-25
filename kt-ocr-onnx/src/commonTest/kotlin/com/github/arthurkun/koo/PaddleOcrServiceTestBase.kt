@@ -10,7 +10,12 @@ import com.github.arthurkun.koo.detection.base.BaseDetectionModel
 import com.github.arthurkun.koo.recognition.RecognitionModel
 import com.github.arthurkun.koo.recognition.RecognitionModelCachePolicy
 import com.github.arthurkun.koo.recognition.base.BaseRecognitionModel
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.Buffer
 import kotlin.math.abs
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -46,12 +51,150 @@ abstract class PaddleOcrServiceTestBase {
     }
 
     @Test
+    fun detectAndRecognizeTwoColoredLinesInOrder() = runTest {
+        val model = CountingDetectionModel()
+        val results = paddleOcrService.detectAndRecognizeText(
+            loadTestResourceBytes("pipeline/lines.png"),
+            detectionModel = model,
+        )
+        assertThat(model.modelLoadCount).isEqualTo(1)
+        assertThat(results.map { it.text }).isEqualTo(listOf("NORTH", "SOUTH"))
+        results.forEach {
+            assertTrue(it.score in 0.7f..1f)
+            assertTrue(it.box.score in BaseDetectionModel.detBoxThresh..1f)
+            assertThat(it.box.points.size).isEqualTo(4)
+        }
+        assertDetectedBoxesMatchBaseline(
+            results.map { it.box },
+            parseExpectedBoxes(
+                """
+                38,16 161,16 161,48 38,48
+                98,109 220,109 220,141 98,141
+                """.trimIndent(),
+            ),
+        )
+    }
+
+    @Test
     fun testDetectAndRecognizeTextFromTestImage() = runTest {
         for (testCase in loadOcrTestCases()) {
             val bytes = loadTestResourceBytes(testCase.imagePath)
             val results = paddleOcrService.detectAndRecognizeText(bytes)
             assertRecognizedTextMatchesBaseline(results, testCase)
             assertDetectedBoxesMatchBaseline(results.map { it.box }, testCase.expectedBoxes)
+        }
+    }
+
+    @Test
+    fun configuredModelsAreDefaultsAndCanBeExplicitlyOverridden() = runTest {
+        val bytes = loadTestResourceBytes("pipeline/lines.png")
+        val detector = CountingDetectionModel()
+        val recognizer = CountingRecognitionModel()
+        val api = createPaddleOcrService(
+            detectionModel = detector,
+            recognitionModel = recognizer,
+            detectionModelCachePolicy = DetectionModelCachePolicy.LOAD_EACH_TIME,
+            recognitionModelCachePolicy = RecognitionModelCachePolicy.LOAD_EACH_TIME,
+        )
+        api.use {
+            api.detectAndRecognizeText(bytes)
+            assertThat(detector.modelLoadCount).isEqualTo(1)
+            assertThat(recognizer.modelLoadCount).isEqualTo(1)
+            val source = Buffer().apply { write(bytes) }
+            api.detectAndRecognizeText(source, recognitionModel = BaseRecognitionModel)
+            assertThat(detector.modelLoadCount).isEqualTo(2)
+            assertThat(recognizer.modelLoadCount).isEqualTo(1)
+            api.detectAndRecognizeText(bytes, detectionModel = BaseDetectionModel)
+            assertThat(detector.modelLoadCount).isEqualTo(2)
+            assertThat(recognizer.modelLoadCount).isEqualTo(2)
+        }
+        val source = Buffer().apply { write(bytes) }
+        assertFailsWith<OCRClosedException> { api.recognizeText(source) }
+        assertThat(source.size).isEqualTo(bytes.size.toLong())
+        assertFailsWith<OCRClosedException> { api.detectText("missing/closed.png") }
+        assertFailsWith<OCRIOException> { paddleOcrService.detectText("missing/unknown.png") }
+    }
+
+    @Test
+    fun closeDuringLoadLetsAdmittedPipelineFinishForBothPolicies() = runTest {
+        val bytes = loadTestResourceBytes("pipeline/lines.png")
+        for (policy in DetectionModelCachePolicy.entries) {
+            val entered = CompletableDeferred<Unit>()
+            val resume = CompletableDeferred<Unit>()
+            val detector = object : DetectionModel by BaseDetectionModel {
+                override suspend fun loadModelBytes(): ByteArray {
+                    entered.complete(Unit)
+                    resume.await()
+                    return BaseDetectionModel.loadModelBytes()
+                }
+            }
+            val service = createPaddleOcrService(
+                detectionModelCachePolicy = policy,
+                recognitionModelCachePolicy = RecognitionModelCachePolicy.valueOf(policy.name),
+            )
+            val request = async { service.detectAndRecognizeText(bytes, detectionModel = detector) }
+            try {
+                entered.await()
+                service.close()
+                assertFailsWith<OCRClosedException> { service.recognizeText(bytes) }
+            } finally {
+                resume.complete(Unit)
+                service.close()
+            }
+            assertThat(request.await().map { it.text }).isEqualTo(listOf("NORTH", "SOUTH"))
+        }
+    }
+
+    @Test
+    fun cancelledAndFailedLoadsAreRetriedAndConcurrentCallsShareOneSession() = runTest {
+        val bytes = loadTestResourceBytes(defaultOcrTestCase().imagePath)
+        val entered = CompletableDeferred<Unit>()
+        var attempts = 0
+        val model = object : RecognitionModel by BaseRecognitionModel {
+            override suspend fun loadModelBytes(): ByteArray {
+                when (++attempts) {
+                    1 -> {
+                        entered.complete(Unit)
+                        kotlinx.coroutines.awaitCancellation()
+                    }
+
+                    2 -> error("temporary load failure")
+                }
+                return BaseRecognitionModel.loadModelBytes()
+            }
+        }
+        val cancelled = async { paddleOcrService.recognizeText(bytes, model) }
+        entered.await()
+        cancelled.cancelAndJoin()
+        assertFailsWith<OCRInitializationException> { paddleOcrService.recognizeText(bytes, model) }
+        val results = List(4) { async { paddleOcrService.recognizeText(bytes, model) } }.awaitAll()
+        results.forEach { assertThat(it.text).contains("Gate of Skye") }
+        assertThat(attempts).isEqualTo(3)
+    }
+
+    @Test
+    fun emptyAndMismatchedDictionariesFailExplicitly() = runTest {
+        val bytes = loadTestResourceBytes(defaultOcrTestCase().imagePath)
+        fun dictionary(text: String) = object : RecognitionModel by BaseRecognitionModel {
+            override val id = "dictionary-$text"
+            override suspend fun loadDictionaryBytes(): ByteArray = text.encodeToByteArray()
+        }
+        assertFailsWith<OCRInitializationException> { paddleOcrService.recognizeText(bytes, dictionary("")) }
+        assertFailsWith<OCRModelOutputException> { paddleOcrService.recognizeText(bytes, dictionary("A")) }
+    }
+
+    @Test
+    fun failedSessionCreationDoesNotAffectOtherModels() = runTest {
+        val bytes = loadTestResourceBytes(defaultOcrTestCase().imagePath)
+        val service = createPaddleOcrService()
+        try {
+            assertFailsWith<OCRInitializationException> { service.detectText(bytes, InvalidDetector) }
+            assertFailsWith<OCRInitializationException> { service.recognizeText(bytes, InvalidRecognizer) }
+            assertThat(service.detectText(bytes)).isNotEmpty()
+            assertThat(service.recognizeText(bytes).text).contains("Gate of Skye")
+        } finally {
+            service.close()
+            service.close()
         }
     }
 

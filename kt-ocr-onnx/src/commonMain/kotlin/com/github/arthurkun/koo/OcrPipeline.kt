@@ -20,7 +20,7 @@ internal suspend fun runDetectAndRecognizePipeline(
 ): List<OcrResult> {
     if (image.height <= TARGET_HEIGHT * 2) {
         val result = recognizeText(image)
-        log("detectAndRecognizeText (whole-image recognition): ${result.text}")
+        log("Whole-image recognition")
         return if (result.text.isBlank()) {
             emptyList()
         } else {
@@ -31,7 +31,7 @@ internal suspend fun runDetectAndRecognizePipeline(
     val boxes = detectText(image)
     if (boxes.isEmpty()) {
         val result = recognizeText(image)
-        log("detectAndRecognizeText (whole-image fallback): ${result.text}")
+        log("Whole-image recognition after no detections")
         return if (result.text.isBlank()) {
             emptyList()
         } else {
@@ -59,7 +59,7 @@ internal suspend fun runDetectAndRecognizePipeline(
 
     if (results.isEmpty()) {
         val result = recognizeText(image)
-        log("detectAndRecognizeText (whole-image last resort): ${result.text}")
+        log("Whole-image recognition after empty crops")
         return if (result.text.isBlank()) {
             emptyList()
         } else {

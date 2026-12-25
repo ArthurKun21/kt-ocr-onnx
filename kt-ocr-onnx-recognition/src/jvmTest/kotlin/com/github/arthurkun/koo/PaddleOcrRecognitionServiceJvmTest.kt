@@ -37,7 +37,7 @@ class PaddleOcrRecognitionServiceJvmTest : PaddleOcrRecognitionServiceTestBase()
             "Test resource not found: $path"
         }
 
-        return inputStream.readBytes()
+        return inputStream.use { it.readBytes() }
     }
 
     override fun listTestResourceDirectories(path: String): List<String> {

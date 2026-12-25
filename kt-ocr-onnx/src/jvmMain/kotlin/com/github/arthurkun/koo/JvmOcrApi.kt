@@ -1,9 +1,7 @@
 package com.github.arthurkun.koo
 
 import com.github.arthurkun.koo.detection.DetectionModel
-import com.github.arthurkun.koo.detection.base.BaseDetectionModel
 import com.github.arthurkun.koo.recognition.RecognitionModel
-import com.github.arthurkun.koo.recognition.base.BaseRecognitionModel
 import org.bytedeco.opencv.opencv_core.Mat
 
 /**
@@ -21,7 +19,7 @@ public interface JvmOcrApi : OcrApi {
      */
     public suspend fun detectText(
         mat: Mat,
-        detectionModel: DetectionModel = BaseDetectionModel,
+        detectionModel: DetectionModel = defaultDetector,
     ): List<DetectedResults>
 
     /**
@@ -33,7 +31,7 @@ public interface JvmOcrApi : OcrApi {
      */
     public suspend fun recognizeText(
         mat: Mat,
-        recognitionModel: RecognitionModel = BaseRecognitionModel,
+        recognitionModel: RecognitionModel = defaultRecognizer,
     ): RecognitionResult
 
     /**
@@ -46,7 +44,7 @@ public interface JvmOcrApi : OcrApi {
      */
     public suspend fun detectAndRecognizeText(
         mat: Mat,
-        recognitionModel: RecognitionModel = BaseRecognitionModel,
-        detectionModel: DetectionModel = BaseDetectionModel,
+        recognitionModel: RecognitionModel = defaultRecognizer,
+        detectionModel: DetectionModel = defaultDetector,
     ): List<OcrResult>
 }

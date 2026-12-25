@@ -94,16 +94,19 @@ val roundTo = detectionModel.detRoundTo
 val resizeH = max((h * ratio / roundTo).roundToInt() * roundTo, roundTo)
 val resizeW = max((w * ratio / roundTo).roundToInt() * roundTo, roundTo)
 
-val resizedImage = inputImage.resizeTo(resizeH, resizeW)
-val floatImage = resizedImage.convertToFloat()
-
-// Hoisted out of the per-pixel loop: interface getters allocate on each access.
 val mean = detectionModel.detMean
 val std = detectionModel.detStd
-...
-val normalized = (pixel[c].toFloat() / 255.0f - mean[c]) / std[c]
-// channel-major write: c * resizeH * resizeW + y * resizeW + x  (NCHW)
+val buffer = if (resizeH == h && resizeW == w) {
+    inputBuffer.pack(inputImage, mean, std)
+} else {
+    inputImage.resizeTo(resizeH, resizeW).use { inputBuffer.pack(it, mean, std) }
+}
 ```
+
+`DetectionInput.kt` packs RGB pixels directly into a native-order `FloatBuffer`. JVM uses a
+single indexer; Android reads rows. The detector serializes access and limits the buffer to
+exactly the current input size. `DetectionInputTest` checks every channel against the reference
+formula with a non-contiguous ROI and floating-point input.
 
 Correspondence notes:
 
@@ -237,14 +240,15 @@ short script — verify end-to-end instead:
 
 - Run this repo's detection golden tests (`./gradlew :kt-ocr-onnx-detection:jvmTest`) against
   `kt-ocr-onnx/src/sharedTestAssets/ocr/` (asserts non-empty boxes, in-bounds coordinates, score
-  > 0.6, and `boxes.txt` baselines when present).
+  ≥ the model's `detBoxThresh`, and `boxes.txt` baselines when present).
 - Optionally compare against the reference implementation:
   `paddleocr text_detection -i <image>` (PaddleX CLI) and compare box counts/coordinates within
   tolerance — remember the resize cap differs from Python's if you overrode `detLimitSideLen`.
 
 ### Step 5 — Wider regression
 
-`./gradlew :kt-ocr-onnx:jvmTest` runs the full detect-and-recognize pipeline.
+`./gradlew :kt-ocr-onnx:jvmTest` runs the full detect-and-recognize pipeline on `pipeline/lines.png`,
+including the two expected text regions and their coordinates.
 
 ## 7. Worked example — PP-OCRv5 → PP-OCRv6 detection
 

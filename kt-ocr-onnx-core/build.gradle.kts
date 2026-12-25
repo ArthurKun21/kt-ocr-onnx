@@ -17,8 +17,14 @@ kotlin {
     }
 
     sourceSets {
+        val jvmCommonMain = create("jvmCommonMain") {
+            dependsOn(commonMain.get())
+        }
+        androidMain.get().dependsOn(jvmCommonMain)
+        jvmMain.get().dependsOn(jvmCommonMain)
+
         androidMain.dependencies {
-            implementation(libs.opencv.android)
+            api(libs.opencv.android)
         }
     }
 }

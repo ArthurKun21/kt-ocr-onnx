@@ -8,7 +8,6 @@ plugins {
     id("koo.library.kmp")
     id("koo.library.kmp.tests")
     id("koo.maven.publish")
-    id("koo.opencv.jvm.platform")
 }
 
 kotlin {
@@ -32,10 +31,6 @@ kotlin {
             api(project(":detection:detection-model-base"))
             api(libs.kotlinx.io.core)
             implementation(project(":detection:detection-core"))
-        }
-
-        androidMain.dependencies {
-            implementation(libs.opencv.android)
         }
 
         jvmTest {

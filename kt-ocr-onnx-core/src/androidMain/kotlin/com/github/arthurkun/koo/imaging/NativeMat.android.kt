@@ -4,10 +4,7 @@ import android.graphics.Bitmap
 import com.github.arthurkun.koo.DetectedResults
 import com.github.arthurkun.koo.InternalKtOcrONNXApi
 import com.github.arthurkun.koo.OCRException
-import com.github.arthurkun.koo.OCRImageDecodeException
 import com.github.arthurkun.koo.OCRImageProcessingException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import logcat.asLog
 import logcat.logcat
@@ -23,12 +20,8 @@ import org.opencv.core.Size
 import org.opencv.geometry.Geometry
 import org.opencv.imgcodecs.Imgcodecs
 import org.opencv.imgproc.Imgproc
-import kotlin.math.max
-import kotlin.math.sqrt
 
 private const val TAG = "NativeMat"
-
-private val dispatcher = Dispatchers.Default
 
 /**
  * Android implementation of [com.github.arthurkun.koo.imaging.NativeMat] using OpenCV [Mat].
@@ -68,6 +61,9 @@ public actual class NativeMat public constructor(
             )
         }
 
+        if (mat.depth() != CvType.CV_8U && mat.depth() != CvType.CV_32F) {
+            throw OCRImageProcessingException("Expected an 8-bit or float image: $tag")
+        }
         val rgbMat = Mat()
         return try {
             when (mat.channels()) {
@@ -168,9 +164,7 @@ public actual class NativeMat public constructor(
     }
 
     private fun convertTo(outputType: Int): NativeMat {
-        val result = Mat()
-        mat.convertTo(result, outputType)
-        return NativeMat(result, "$tag[converted]")
+        return NativeMat(tag = "$tag[converted]").populate { mat.convertTo(it.mat, outputType) }
     }
 
     public actual override fun resizeTo(targetHeight: Int, targetWidth: Int): NativeMat {
@@ -220,93 +214,42 @@ public actual class NativeMat public constructor(
             byteArray: ByteArray,
             isColor: Boolean,
             tag: String,
-        ): NativeMat {
-            val mat = withContext(dispatcher) {
-                MatOfByte(*byteArray).use { matOfByte ->
-                    Imgcodecs.imdecode(
-                        matOfByte,
-                        if (isColor) Imgcodecs.IMREAD_COLOR else Imgcodecs.IMREAD_GRAYSCALE,
-                    )
-                }
+        ): NativeMat = decodeImage(byteArray, tag) {
+            MatOfByte(*byteArray).use { buffer ->
+                val mode = if (isColor) Imgcodecs.IMREAD_COLOR else Imgcodecs.IMREAD_GRAYSCALE
+                NativeMat(Imgcodecs.imdecode(buffer, mode), tag)
             }
-            if (mat.empty()) {
-                mat.release()
-                throw OCRImageDecodeException(
-                    "Decoded image is empty for tag: $tag",
-                )
-            }
-            return NativeMat(mat, tag)
         }
 
         internal fun fromBitmap(bitmap: Bitmap, tag: String = ""): NativeMat {
-            val mat = Mat()
-            Utils.bitmapToMat(bitmap, mat)
-            return NativeMat(mat, tag)
+            return NativeMat(tag = tag).populate { Utils.bitmapToMat(bitmap, it.mat) }
         }
     }
 }
 
 @InternalKtOcrONNXApi
 public fun NativeMat.cropPerspective(box: DetectedResults): NativeMat {
-    val pts = box.points.map { pt ->
-        doubleArrayOf(
-            pt.x.toDouble().coerceIn(0.0, width.toDouble()),
-            pt.y.toDouble().coerceIn(0.0, height.toDouble()),
-        )
-    }
-
-    val tl = pts[0]
-    val tr = pts[1]
-    val br = pts[2]
-    val bl = pts[3]
-
-    val widthTop = sqrt((tr[0] - tl[0]) * (tr[0] - tl[0]) + (tr[1] - tl[1]) * (tr[1] - tl[1]))
-    val widthBot = sqrt((br[0] - bl[0]) * (br[0] - bl[0]) + (br[1] - bl[1]) * (br[1] - bl[1]))
-    val dstW = max(widthTop, widthBot).toInt()
-
-    val heightLeft = sqrt((bl[0] - tl[0]) * (bl[0] - tl[0]) + (bl[1] - tl[1]) * (bl[1] - tl[1]))
-    val heightRight = sqrt((br[0] - tr[0]) * (br[0] - tr[0]) + (br[1] - tr[1]) * (br[1] - tr[1]))
-    val dstH = max(heightLeft, heightRight).toInt()
+    val (pts, dstW, dstH) = cropGeometry(box)
 
     if (dstW <= 0 || dstH <= 0) return NativeMat(tag = "$tag[crop]")
 
-    val srcPts = MatOfPoint2f(
-        Point(tl[0], tl[1]),
-        Point(tr[0], tr[1]),
-        Point(br[0], br[1]),
-        Point(bl[0], bl[1]),
-    )
-    val dstPts = MatOfPoint2f(
-        Point(0.0, 0.0),
-        Point((dstW - 1).toDouble(), 0.0),
-        Point((dstW - 1).toDouble(), (dstH - 1).toDouble()),
-        Point(0.0, (dstH - 1).toDouble()),
-    )
-
-    val transform = Geometry.getPerspectiveTransform(srcPts, dstPts)
-    val result = Mat()
-    Imgproc.warpPerspective(
-        mat,
-        result,
-        transform,
-        Size(dstW.toDouble(), dstH.toDouble()),
-        Imgproc.INTER_CUBIC,
-        Core.BORDER_REPLICATE,
-    )
-
-    if (!result.empty() && result.cols() > 0 && result.rows().toDouble() / result.cols().toDouble() >= 1.5) {
-        val rotated = Mat()
-        Core.rotate(result, rotated, Core.ROTATE_90_COUNTERCLOCKWISE)
-        result.release()
-        srcPts.release()
-        dstPts.release()
-        transform.release()
-        return NativeMat(rotated, "$tag[crop]")
+    return NativeMat(tag = "$tag[crop]").populate { crop ->
+        MatOfPoint2f(*pts.map { Point(it[0], it[1]) }.toTypedArray()).use { src ->
+            val right = (dstW - 1).toDouble()
+            val bottom = (dstH - 1).toDouble()
+            MatOfPoint2f(Point(), Point(right, 0.0), Point(right, bottom), Point(0.0, bottom)).use { dst ->
+                Geometry.getPerspectiveTransform(src, dst).use { transform ->
+                    Imgproc.warpPerspective(
+                        mat,
+                        crop.mat,
+                        transform,
+                        Size(dstW.toDouble(), dstH.toDouble()),
+                        Imgproc.INTER_CUBIC,
+                        Core.BORDER_REPLICATE,
+                    )
+                }
+            }
+        }
+        if (dstH.toDouble() / dstW >= 1.5) Core.rotate(crop.mat, crop.mat, Core.ROTATE_90_COUNTERCLOCKWISE)
     }
-
-    srcPts.release()
-    dstPts.release()
-    transform.release()
-
-    return NativeMat(result, "$tag[crop]")
 }

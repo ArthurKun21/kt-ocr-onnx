@@ -17,6 +17,10 @@ import com.github.arthurkun.koo.recognition.RecognitionModel
  * Android constructors require an Android [android.content.Context].
  */
 public expect class PaddleOcrService : OcrApi {
+    internal val detectionModel: DetectionModel
+    internal val recognitionModel: RecognitionModel
+
+    internal fun checkOpen()
 
     override suspend fun detectText(
         byteArray: ByteArray,

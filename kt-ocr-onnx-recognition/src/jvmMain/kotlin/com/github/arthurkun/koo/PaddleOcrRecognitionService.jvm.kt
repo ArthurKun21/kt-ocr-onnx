@@ -6,27 +6,17 @@ import com.github.arthurkun.koo.imaging.withCvImageFromMat
 import com.github.arthurkun.koo.recognition.RecognitionModel
 import com.github.arthurkun.koo.recognition.RecognitionModelCachePolicy
 import com.github.arthurkun.koo.recognition.base.BaseRecognitionModel
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.runBlocking
 import org.bytedeco.opencv.opencv_core.Mat
-import kotlin.concurrent.atomics.AtomicBoolean
 
 @OptIn(InternalKtOcrONNXApi::class)
 public actual class PaddleOcrRecognitionService public constructor(
-    private val recognitionModel: RecognitionModel = BaseRecognitionModel,
+    internal actual val recognitionModel: RecognitionModel = BaseRecognitionModel,
     private val recognitionModelCachePolicy: RecognitionModelCachePolicy = RecognitionModelCachePolicy.KEEP_IN_MEMORY,
 ) : JvmRecognitionApi {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val isClosed = AtomicBoolean(false)
-    private val recognitions = RecognitionModelManager(
-        scope = scope,
-        cachePolicy = recognitionModelCachePolicy,
-        isOpen = { !isClosed.load() },
-    )
+    private val recognitions = RecognitionModelManager(recognitionModelCachePolicy)
+
+    internal actual fun checkOpen(): Unit = recognitions.checkOpen()
 
     public actual override suspend fun recognizeText(
         byteArray: ByteArray,
@@ -47,14 +37,5 @@ public actual class PaddleOcrRecognitionService public constructor(
     private suspend fun recognizeTextInternal(image: CvImage, recognition: PaddleOcrRecognition): RecognitionResult =
         recognition.detectText(image)
 
-    public actual override fun close() {
-        if (!isClosed.compareAndSet(false, true)) {
-            return
-        }
-
-        runBlocking {
-            recognitions.close()
-        }
-        scope.cancel()
-    }
+    public actual override fun close(): Unit = recognitions.closeWhenIdle()
 }

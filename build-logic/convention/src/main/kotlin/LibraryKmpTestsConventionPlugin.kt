@@ -59,6 +59,7 @@ class LibraryKmpTestsConventionPlugin : Plugin<Project> {
                 }
             }
 
+            useHostOpenCvForTests()
             tasks.withType<Test>().configureEach {
                 if (name == "testAndroidHostTest") {
                     failOnNoDiscoveredTests.set(false)

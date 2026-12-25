@@ -3,7 +3,6 @@ package com.github.arthurkun.koo
 import assertk.assertThat
 import assertk.assertions.each
 import assertk.assertions.isEqualTo
-import assertk.assertions.isGreaterThan
 import assertk.assertions.isGreaterThanOrEqualTo
 import assertk.assertions.isLessThanOrEqualTo
 import assertk.assertions.isNotEmpty
@@ -62,6 +61,68 @@ abstract class PaddleOcrDetectionServiceTestBase {
     }
 
     @Test
+    fun reentrantCloseDuringPreprocessingDoesNotInvalidateTheActiveSession() = runTest {
+        val bytes = loadTestResourceBytes(defaultDetectionTestCase().imagePath)
+        val detector = object : DetectionModel by BaseDetectionModel {
+            override val id = "close-during-normalization"
+            override val detMean: FloatArray
+                get() {
+                    detectionService.close()
+                    return BaseDetectionModel.detMean
+                }
+        }
+        assertThat(detectionService.detectText(bytes, detector)).isNotEmpty()
+        assertFailsWith<OCRClosedException> { detectionService.detectText(bytes) }
+    }
+
+    @Test
+    fun failedPostprocessingReleasesTemporariesAndCanRetry() = runTest {
+        val bytes = loadTestResourceBytes(defaultDetectionTestCase().imagePath)
+        var fail = true
+        val detector = object : DetectionModel by BaseDetectionModel {
+            override val id = "fail-during-postprocessing"
+            override val detThresh: Float
+                get() {
+                    if (fail) error("injected failure after mask allocation")
+                    return BaseDetectionModel.detThresh
+                }
+        }
+        assertFailsWith<OCRInferenceException> { detectionService.detectText(bytes, detector) }
+        fail = false
+        assertThat(detectionService.detectText(bytes, detector)).isNotEmpty()
+    }
+
+    @Test
+    fun contoursBeyondCandidateLimitAreDiscarded() = runTest {
+        val bytes = loadTestResourceBytes("pipeline/lines.png")
+        val limited = object : DetectionModel by BaseDetectionModel {
+            override val id = "limited"
+            override val detMaxCandidates = 1
+        }
+        assertTrue(detectionService.detectText(bytes).size >= 2)
+        repeat(3) {
+            assertTrue(detectionService.detectText(bytes, limited).size <= 1)
+        }
+    }
+
+    @Test
+    fun emptyAndInvalidInputsAreDecodeErrors() = runTest {
+        for (bytes in listOf(byteArrayOf(), byteArrayOf(1, 2, 3))) {
+            assertFailsWith<OCRImageDecodeException> { detectionService.detectText(bytes) }
+        }
+    }
+
+    @Test
+    fun constructorDetectorIsUsedThroughInterface() = runTest {
+        val bytes = loadTestResourceBytes(defaultDetectionTestCase().imagePath)
+        val model = CountingDetectionModel()
+        createPaddleOcrDetectionService(model).use { service ->
+            service.detectText(bytes)
+            assertThat(model.modelLoadCount).isEqualTo(1)
+        }
+    }
+
+    @Test
     fun testDetectReturnsBoxes() = runTest {
         for (testCase in loadDetectionTestCases()) {
             val boxes = detectionService.detectText(loadTestResourceBytes(testCase.imagePath))
@@ -86,7 +147,7 @@ abstract class PaddleOcrDetectionServiceTestBase {
                         point.transform { it.y }.isGreaterThanOrEqualTo(0)
                         point.transform { it.y }.isLessThanOrEqualTo(h)
                     }
-                    box.transform { it.score }.isGreaterThan(DETECTION_BOX_THRESHOLD)
+                    box.transform { it.score }.isGreaterThanOrEqualTo(BaseDetectionModel.detBoxThresh)
                 }
                 assertDetectedBoxesMatchBaseline(boxes, testCase.expectedBoxes)
             } finally {
@@ -224,5 +285,4 @@ internal class CountingDetectionModel(
 }
 
 internal const val OCR_TEST_CASES_PATH = "ocr"
-private const val DETECTION_BOX_THRESHOLD = 0.6f
 private const val BOX_COORDINATE_TOLERANCE = 8

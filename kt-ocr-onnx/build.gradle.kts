@@ -7,9 +7,9 @@ val sharedTestAssets = layout.projectDirectory.dir(sharedTestAssetsDir)
 plugins {
     id("koo.library.kmp")
     id("koo.library.kmp.tests")
-    id("koo.compose")
+    // Preserve PaddleOcrService's published Compose stability field on both targets.
+    alias(libs.plugins.compose.compiler)
     id("koo.maven.publish")
-    id("koo.opencv.jvm.platform")
 }
 
 kotlin {
@@ -29,7 +29,6 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             implementation(libs.compose.runtime)
-            implementation(libs.compose.resources)
             api(project(":kt-ocr-onnx-core"))
             api(libs.kotlinx.io.core)
             api(project(":recognition:recognition-model-core"))
@@ -42,32 +41,18 @@ kotlin {
 
         val jvmCommonMain = create("jvmCommonMain") {
             dependsOn(commonMain.get())
-            dependencies {
-                // Shared sources require ORT symbols, but the concrete runtime must be
-                // target-specific to avoid packaging both JVM and Android artifacts.
-                compileOnly(libs.onnxruntime.jvm)
-                implementation(libs.clipper2.java)
-            }
         }
-
-        androidMain {
-            dependsOn(jvmCommonMain)
-            dependencies {
-                implementation(libs.onnxruntime.android)
-                implementation(libs.opencv.android)
-            }
-        }
-
-        jvmMain {
-            dependsOn(jvmCommonMain)
-            dependencies {
-                implementation(libs.onnxruntime.jvm)
-            }
-        }
+        androidMain.get().dependsOn(jvmCommonMain)
+        jvmMain.get().dependsOn(jvmCommonMain)
 
         // Share test assets with jvmTest via classpath resources and Android device tests via assets.
         jvmTest {
             resources.srcDir(sharedTestAssetsDir)
+            dependencies {
+                implementation(project(":detection:detection-model-v5-base"))
+                implementation(project(":recognition:recognition-model-v5-base"))
+                implementation(project(":recognition:recognition-model-v5-kr"))
+            }
         }
 
         getByName("androidDeviceTest") {
@@ -91,18 +76,15 @@ tasks {
         dependsOn(copySharedAndroidDeviceTestAssets)
     }
 
-    matching { it.name == "copyAndroidDeviceTestComposeResourcesToAndroidAssets" }.configureEach {
-        enabled = false
-    }
-
     // when running with jvm test with jetbrains runtime jdk 25
     withType<Test> {
         jvmArgs("--enable-native-access=ALL-UNNAMED")
+        if (name == "jvmTest") {
+            val benchmark = providers.environmentVariable("OCR_BENCHMARK").isPresent
+            outputs.upToDateWhen { !benchmark }
+            outputs.doNotCacheIf("Benchmark samples depend on local runtime conditions") { benchmark }
+        }
     }
-}
-
-compose.resources {
-    packageOfResClass = "com.github.arthurkun.koo.resources"
 }
 
 mavenPublishing {
@@ -114,6 +96,6 @@ mavenPublishing {
 
     pom {
         name.set("Kt OCR ONNX")
-        description.set("Kotlin Multiplatform OCR library using PaddleOCR v5 ONNX models.")
+        description.set("Kotlin Multiplatform OCR library using PaddleOCR v6 ONNX models.")
     }
 }

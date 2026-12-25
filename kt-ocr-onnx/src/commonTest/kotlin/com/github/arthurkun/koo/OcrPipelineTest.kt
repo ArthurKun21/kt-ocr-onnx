@@ -1,11 +1,74 @@
 package com.github.arthurkun.koo
 
 import com.github.arthurkun.koo.imaging.CvImage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 @OptIn(InternalKtOcrONNXApi::class)
 class OcrPipelineTest {
+
+    @Test
+    fun shortImageSkipsDetectionAndEmptyDetectionsFallBack() = runTest {
+        for (height in listOf(96, 97)) {
+            val image = FakeCvImage(120, height)
+            var detections = 0
+            val results = runDetectAndRecognizePipeline(
+                image,
+                detectText = {
+                    detections++
+                    emptyList()
+                },
+                recognizeText = { RecognitionResult("line", 0.75f) },
+                cropFromBox = { error("No regions") },
+                log = {},
+            )
+            assertEquals(if (height == 96) 0 else 1, detections)
+            assertEquals(listOf(OcrResult(wholeImageBox(image), "line", 0.75f)), results)
+            assertEquals(0, image.closeCount)
+        }
+    }
+
+    @Test
+    fun skippedAndBlankCropsCloseBeforeWholeImageFallback() = runTest {
+        val image = FakeCvImage(120, 150)
+        val crops = listOf(FakeCvImage(0, 0), FakeCvImage(80, 9), FakeCvImage(80, 10))
+        var index = 0
+        val visited = mutableListOf<CvImage>()
+        val results = runDetectAndRecognizePipeline(
+            image,
+            detectText = { crops.indices.map { box(0, 25 * it) } },
+            recognizeText = {
+                visited.add(it)
+                if (it === image) assertEquals(listOf(1, 1, 1), crops.map { crop -> crop.closeCount })
+                RecognitionResult(" ", 0f)
+            },
+            cropFromBox = { crops[index++] },
+            log = {},
+        )
+        assertEquals(emptyList(), results)
+        assertEquals(listOf<CvImage>(crops.last(), image), visited)
+        assertEquals(0, image.closeCount)
+    }
+
+    @Test
+    fun cancelledRecognitionClosesOnlyTheCrop() = runTest {
+        val image = FakeCvImage(120, 150)
+        val crop = FakeCvImage(80, 20)
+        assertFailsWith<CancellationException> {
+            runDetectAndRecognizePipeline(
+                image,
+                detectText = { listOf(box(10, 20)) },
+                recognizeText = { throw CancellationException("Cancelled crop") },
+                cropFromBox = { crop },
+                log = {},
+            )
+        }
+        assertEquals(1, crop.closeCount)
+        assertEquals(0, image.closeCount)
+    }
 
     @Test
     fun testSortedForReadingOrderGroupsRowsThenColumns() {
@@ -56,7 +119,10 @@ private class FakeCvImage(
 ) : CvImage {
     override val tag: String = "fake"
 
-    override fun isEmpty(): Boolean = false
+    var closeCount: Int = 0
+        private set
+
+    override fun isEmpty(): Boolean = width == 0 || height == 0
 
     override fun resizeTo(targetHeight: Int, targetWidth: Int): CvImage {
         throw UnsupportedOperationException("Not needed for this test")
@@ -79,5 +145,6 @@ private class FakeCvImage(
     }
 
     override fun close() {
+        closeCount++
     }
 }

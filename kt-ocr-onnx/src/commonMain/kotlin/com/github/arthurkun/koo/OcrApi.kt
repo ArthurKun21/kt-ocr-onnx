@@ -10,13 +10,25 @@ import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.readByteArray
 
+internal val OcrApi.defaultDetector: DetectionModel
+    get() = (this as? PaddleOcrService)?.detectionModel ?: BaseDetectionModel
+
+internal val OcrApi.defaultRecognizer: RecognitionModel
+    get() = (this as? PaddleOcrService)?.recognitionModel ?: BaseRecognitionModel
+
+@OptIn(InternalKtOcrONNXApi::class)
+internal suspend fun OcrApi.readInput(read: () -> ByteArray): ByteArray {
+    (this as? PaddleOcrService)?.checkOpen()
+    return readOcrInput(read)
+}
+
 /**
  * Interface for Optical Character Recognition (OCR) operations.
  *
  * This interface provides methods to perform text detection and recognition on image data
  * provided as [ByteArray], [Source], file path [String], or [Path] instances.
- * As it extends [AutoCloseable], implementations should release any native resources
- * or models when closed.
+ * Closing a PaddleOCR service rejects new requests immediately. Already admitted OCR requests
+ * can finish; the last one releases the cached models. Cancellation belongs to the caller.
  */
 public interface OcrApi : AutoCloseable {
 
@@ -29,7 +41,7 @@ public interface OcrApi : AutoCloseable {
      */
     public suspend fun detectText(
         byteArray: ByteArray,
-        detectionModel: DetectionModel = BaseDetectionModel,
+        detectionModel: DetectionModel = defaultDetector,
     ): List<DetectedResults>
 
     /**
@@ -41,7 +53,7 @@ public interface OcrApi : AutoCloseable {
      */
     public suspend fun recognizeText(
         byteArray: ByteArray,
-        recognitionModel: RecognitionModel = BaseRecognitionModel,
+        recognitionModel: RecognitionModel = defaultRecognizer,
     ): RecognitionResult
 
     /**
@@ -54,8 +66,8 @@ public interface OcrApi : AutoCloseable {
      */
     public suspend fun detectAndRecognizeText(
         byteArray: ByteArray,
-        recognitionModel: RecognitionModel = BaseRecognitionModel,
-        detectionModel: DetectionModel = BaseDetectionModel,
+        recognitionModel: RecognitionModel = defaultRecognizer,
+        detectionModel: DetectionModel = defaultDetector,
     ): List<OcrResult>
 
     /**
@@ -67,8 +79,8 @@ public interface OcrApi : AutoCloseable {
      */
     public suspend fun detectText(
         source: Source,
-        detectionModel: DetectionModel = BaseDetectionModel,
-    ): List<DetectedResults> = detectText(source.readByteArray(), detectionModel)
+        detectionModel: DetectionModel = defaultDetector,
+    ): List<DetectedResults> = detectText(readInput { source.readByteArray() }, detectionModel)
 
     /**
      * Recognizes text from a single image read from a [Source].
@@ -79,8 +91,8 @@ public interface OcrApi : AutoCloseable {
      */
     public suspend fun recognizeText(
         source: Source,
-        recognitionModel: RecognitionModel = BaseRecognitionModel,
-    ): RecognitionResult = recognizeText(source.readByteArray(), recognitionModel)
+        recognitionModel: RecognitionModel = defaultRecognizer,
+    ): RecognitionResult = recognizeText(readInput { source.readByteArray() }, recognitionModel)
 
     /**
      * Detects text regions and recognizes text in each region from a [Source].
@@ -92,9 +104,9 @@ public interface OcrApi : AutoCloseable {
      */
     public suspend fun detectAndRecognizeText(
         source: Source,
-        recognitionModel: RecognitionModel = BaseRecognitionModel,
-        detectionModel: DetectionModel = BaseDetectionModel,
-    ): List<OcrResult> = detectAndRecognizeText(source.readByteArray(), recognitionModel, detectionModel)
+        recognitionModel: RecognitionModel = defaultRecognizer,
+        detectionModel: DetectionModel = defaultDetector,
+    ): List<OcrResult> = detectAndRecognizeText(readInput { source.readByteArray() }, recognitionModel, detectionModel)
 
     /**
      * Detects text regions in the image at the specified file path.
@@ -105,7 +117,7 @@ public interface OcrApi : AutoCloseable {
      */
     public suspend fun detectText(
         path: String,
-        detectionModel: DetectionModel = BaseDetectionModel,
+        detectionModel: DetectionModel = defaultDetector,
     ): List<DetectedResults> = detectText(Path(path), detectionModel)
 
     /**
@@ -117,7 +129,7 @@ public interface OcrApi : AutoCloseable {
      */
     public suspend fun recognizeText(
         path: String,
-        recognitionModel: RecognitionModel = BaseRecognitionModel,
+        recognitionModel: RecognitionModel = defaultRecognizer,
     ): RecognitionResult = recognizeText(Path(path), recognitionModel)
 
     /**
@@ -130,8 +142,8 @@ public interface OcrApi : AutoCloseable {
      */
     public suspend fun detectAndRecognizeText(
         path: String,
-        recognitionModel: RecognitionModel = BaseRecognitionModel,
-        detectionModel: DetectionModel = BaseDetectionModel,
+        recognitionModel: RecognitionModel = defaultRecognizer,
+        detectionModel: DetectionModel = defaultDetector,
     ): List<OcrResult> = detectAndRecognizeText(Path(path), recognitionModel, detectionModel)
 
     /**
@@ -143,9 +155,9 @@ public interface OcrApi : AutoCloseable {
      */
     public suspend fun detectText(
         path: Path,
-        detectionModel: DetectionModel = BaseDetectionModel,
+        detectionModel: DetectionModel = defaultDetector,
     ): List<DetectedResults> {
-        val bytes = SystemFileSystem.source(path).buffered().use { it.readByteArray() }
+        val bytes = readInput { SystemFileSystem.source(path).buffered().use { it.readByteArray() } }
         return detectText(bytes, detectionModel)
     }
 
@@ -158,9 +170,9 @@ public interface OcrApi : AutoCloseable {
      */
     public suspend fun recognizeText(
         path: Path,
-        recognitionModel: RecognitionModel = BaseRecognitionModel,
+        recognitionModel: RecognitionModel = defaultRecognizer,
     ): RecognitionResult {
-        val bytes = SystemFileSystem.source(path).buffered().use { it.readByteArray() }
+        val bytes = readInput { SystemFileSystem.source(path).buffered().use { it.readByteArray() } }
         return recognizeText(bytes, recognitionModel)
     }
 
@@ -174,10 +186,10 @@ public interface OcrApi : AutoCloseable {
      */
     public suspend fun detectAndRecognizeText(
         path: Path,
-        recognitionModel: RecognitionModel = BaseRecognitionModel,
-        detectionModel: DetectionModel = BaseDetectionModel,
+        recognitionModel: RecognitionModel = defaultRecognizer,
+        detectionModel: DetectionModel = defaultDetector,
     ): List<OcrResult> {
-        val bytes = SystemFileSystem.source(path).buffered().use { it.readByteArray() }
+        val bytes = readInput { SystemFileSystem.source(path).buffered().use { it.readByteArray() } }
         return detectAndRecognizeText(bytes, recognitionModel, detectionModel)
     }
 }

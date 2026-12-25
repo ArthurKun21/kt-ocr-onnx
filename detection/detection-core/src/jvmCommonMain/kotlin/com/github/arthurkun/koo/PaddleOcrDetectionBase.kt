@@ -14,22 +14,20 @@ import com.github.micycle1.clipper2.offset.JoinType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import logcat.LogPriority
 import logcat.asLog
 import logcat.logcat
-import java.nio.FloatBuffer
-import kotlin.concurrent.atomics.AtomicBoolean
-import kotlin.concurrent.atomics.AtomicReference
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * Abstract base class for text detection using a PaddleOCR DB (Differentiable Binarization) ONNX
@@ -54,86 +52,33 @@ import kotlin.time.Duration.Companion.seconds
  */
 @InternalKtOcrONNXApi
 public abstract class PaddleOcrDetectionBase(
-    @Suppress("UNUSED_PARAMETER") scope: CoroutineScope,
     protected val detectionModel: DetectionModel,
 ) : AutoCloseable {
+    @Suppress("UNUSED_PARAMETER")
+    public constructor(scope: CoroutineScope, detectionModel: DetectionModel) : this(detectionModel)
 
-    private val dispatcher = Dispatchers.Default.limitedParallelism(1)
+    private val lifetime = OcrLifetime(::cleanup)
     private val mutex = Mutex()
+    private val inputBuffer = DetectionInputBuffer()
 
-    private val ortEnvRef = AtomicReference<OrtEnvironment?>(null)
-    private val ortSessionRef = AtomicReference<OrtSession?>(null)
+    // ORT borrows these options until the session closes. The environment is process-owned.
+    private var sessionOptions: OrtSession.SessionOptions? = null
+    private var session: OrtSession? = null
 
-    private val initFailureRef = AtomicReference<Throwable?>(null)
-    private val isInitialized = AtomicBoolean(false)
-    private val isClosed = AtomicBoolean(false)
-
-    private suspend fun initializeModel() = withContext(dispatcher) {
-        mutex.withLock {
-            if (isInitialized.load()) {
-                return@withLock
-            }
-
-            initFailureRef.load()?.let { failure ->
-                throw if (failure is OCRException) {
-                    failure
-                } else {
-                    OCRInitializationException("Detection model initialization failed", cause = failure)
-                }
-            }
-
-            logcat(TAG) { "Initializing PaddleOCR detection model..." }
-
-            try {
-                val env = OrtEnvironment.getEnvironment()
-                ortEnvRef.store(env)
-
-                val modelBytes = detectionModel.loadModelBytes()
-                logcat(TAG) { "Detection model loaded, size: ${modelBytes.size} bytes" }
-
-                val session = OrtSession.SessionOptions().use { sessionOptions ->
-                    sessionOptions.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.EXTENDED_OPT)
-                    env.createSession(modelBytes, sessionOptions)
-                }
-                ortSessionRef.store(session)
-
-                isInitialized.store(true)
-                logcat(LogPriority.INFO, TAG) { "PaddleOCR detection initialized successfully" }
-            } catch (t: Throwable) {
-                if (t is CancellationException) {
-                    cleanup()
-                    throw t
-                }
-
-                initFailureRef.store(t)
-                logcat(LogPriority.ERROR, TAG) { "Failed to initialize detection: ${t.asLog()}" }
-                cleanup()
-                throw OCRInitializationException("Failed to initialize detection model", cause = t)
-            }
-        }
-    }
-
-    private suspend fun ensureInitialized() {
-        if (isClosed.load()) {
-            throw OCRClosedException("Detection model is already closed")
-        }
-
-        initFailureRef.load()?.let { failure ->
-            throw if (failure is OCRException) {
-                failure
-            } else {
-                OCRInitializationException("Detection model initialization failed", cause = failure)
-            }
-        }
-
-        if (!isInitialized.load()) {
-            initializeModel()
-        }
-
-        if (!isInitialized.load()) {
-            throw OCRInitializationException(
-                "Detection model initialization failed",
-            )
+    private suspend fun initializeModel(): OrtSession {
+        try {
+            val bytes = detectionModel.loadModelBytes()
+            currentCoroutineContext().ensureActive()
+            val options = OrtSession.SessionOptions()
+            sessionOptions = options
+            options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.EXTENDED_OPT)
+            return OrtEnvironment.getEnvironment().createSession(bytes, options).also { session = it }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw OCRInitializationException("Failed to initialize detection model", cause = e)
+        } finally {
+            if (session == null) cleanup()
         }
     }
 
@@ -143,14 +88,14 @@ public abstract class PaddleOcrDetectionBase(
      * @param image Input image in RGB order.
      * @return List of detected text region boxes with scores
      */
-    public suspend fun detect(image: CvImage): List<DetectedResults> {
-        ensureInitialized()
-
-        return mutex.withLock {
-            withContext(dispatcher) {
+    public suspend fun detect(image: CvImage): List<DetectedResults> = lifetime.withRequest {
+        withContext(Dispatchers.Default) {
+            mutex.withLock {
+                val activeSession = session ?: initializeModel()
+                currentCoroutineContext().ensureActive()
                 try {
-                    runDetection(image)
-                } catch (t: Throwable) {
+                    runDetection(image, activeSession)
+                } catch (t: Exception) {
                     if (t is CancellationException) {
                         throw t
                     }
@@ -166,15 +111,8 @@ public abstract class PaddleOcrDetectionBase(
         }
     }
 
-    private fun runDetection(inputImage: CvImage): List<DetectedResults> {
-        val session = ortSessionRef.load()
-            ?: throw OCRModelStateException(
-                "Detection session not initialized",
-            )
-        val env = ortEnvRef.load()
-            ?: throw OCRModelStateException(
-                "Detection environment not initialized",
-            )
+    private fun runDetection(inputImage: CvImage, session: OrtSession): List<DetectedResults> {
+        val env = OrtEnvironment.getEnvironment()
 
         val srcH = inputImage.height
         val srcW = inputImage.width
@@ -183,34 +121,21 @@ public abstract class PaddleOcrDetectionBase(
         val (inputTensor, resizeH, resizeW) = preprocessImage(inputImage, env)
 
         // Run inference
-        val output = try {
-            session.run(mapOf("x" to inputTensor))
-        } finally {
-            inputTensor.close()
-        }
-
-        val probMap = try {
-            val rawOutput = output.get(0).value as? Array<*>
-                ?: throw OCRModelOutputException(
-                    "Unexpected detection output type",
-                )
-            val batch = rawOutput.firstOrNull() as? Array<*>
-                ?: throw OCRModelOutputException(
-                    "Detection output missing batch dimension",
-                )
-            val channel = batch.firstOrNull() as? Array<*>
-                ?: throw OCRModelOutputException(
-                    "Detection output missing channel dimension",
-                )
-
-            Array(channel.size) { rowIndex ->
-                channel[rowIndex] as? FloatArray
-                    ?: throw OCRModelOutputException(
-                        "Detection output row is not FloatArray at index $rowIndex",
-                    )
+        val probMap = inputTensor.use { tensor ->
+            session.run(mapOf("x" to tensor)).use { output ->
+                val raw = output.get(0) as? OnnxTensor
+                    ?: throw OCRModelOutputException("Expected a detection tensor")
+                val shape = raw.info.shape
+                if (!shape.contentEquals(longArrayOf(1, 1, resizeH.toLong(), resizeW.toLong()))) {
+                    throw OCRModelOutputException("Unexpected detection shape: ${shape.contentToString()}")
+                }
+                val batch = (raw.value as? Array<*>)?.singleOrNull() as? Array<*>
+                val rows = batch?.singleOrNull() as? Array<*>
+                    ?: throw OCRModelOutputException("Invalid detection output")
+                Array(resizeH) { index ->
+                    rows[index] as? FloatArray ?: throw OCRModelOutputException("Expected float detection rows")
+                }
             }
-        } finally {
-            output.close()
         }
 
         // Postprocess with DB algorithm
@@ -238,50 +163,28 @@ public abstract class PaddleOcrDetectionBase(
         // DetResizeForTest with limit_type="max" semantics, mirroring the Python inference driver
         // default (tools/infer/utility.py: det_limit_side_len=960, det_limit_type="max").
         val limitSideLen = detectionModel.detLimitSideLen
+        val roundTo = detectionModel.detRoundTo
+        val mean = detectionModel.detMean
+        val std = detectionModel.detStd
+        if (limitSideLen <= 0 || roundTo <= 0 || mean.size != CHANNELS || std.size != CHANNELS ||
+            mean.any { !it.isFinite() } || std.any { !it.isFinite() || it <= 0f }
+        ) {
+            throw OCRImageProcessingException("Invalid detection resize or normalization parameters")
+        }
         val ratio = if (max(h, w) > limitSideLen) {
             limitSideLen.toFloat() / max(h, w).toFloat()
         } else {
             1.0f
         }
 
-        val roundTo = detectionModel.detRoundTo
         val resizeH = max((h * ratio / roundTo).roundToInt() * roundTo, roundTo)
         val resizeW = max((w * ratio / roundTo).roundToInt() * roundTo, roundTo)
 
-        // Resize
-        val resizedImage = inputImage.resizeTo(resizeH, resizeW)
-        val floatImage = try {
-            resizedImage.convertToFloat()
-        } finally {
-            resizedImage.close()
+        val buffer = if (resizeH == h && resizeW == w) {
+            inputBuffer.pack(inputImage, mean, std)
+        } else {
+            inputImage.resizeTo(resizeH, resizeW).use { inputBuffer.pack(it, mean, std) }
         }
-
-        // Create NCHW buffer and fill with normalized values
-        val bufferSize = 1 * CHANNELS * resizeH * resizeW
-        val buffer = FloatBuffer.allocate(bufferSize)
-
-        // Hoisted out of the per-pixel loop: interface getters allocate on each access.
-        val mean = detectionModel.detMean
-        val std = detectionModel.detStd
-
-        try {
-            // Service inputs are normalized to RGB before reaching the shared OCR pipeline.
-            // Apply ImageNet mean/std in RGB order.
-            for (c in 0 until CHANNELS) {
-                for (y in 0 until resizeH) {
-                    for (x in 0 until resizeW) {
-                        val pixel = floatImage.getPixel(y, x)
-                        val normalized = (pixel[c].toFloat() / 255.0f - mean[c]) / std[c]
-                        val index = c * resizeH * resizeW + y * resizeW + x
-                        buffer.put(index, normalized)
-                    }
-                }
-            }
-        } finally {
-            floatImage.close()
-        }
-
-        buffer.rewind()
 
         val tensor = OnnxTensor.createTensor(
             env,
@@ -311,6 +214,43 @@ public abstract class PaddleOcrDetectionBase(
         srcH: Int,
         srcW: Int,
     ): List<DetectedResults>
+
+    internal fun candidate(
+        rectangle: DetectionRectangle,
+        mapH: Int,
+        mapW: Int,
+        srcH: Int,
+        srcW: Int,
+        scoreRegion: (ScoreRegion) -> Float,
+        refit: (List<DoubleArray>) -> DetectionRectangle,
+    ): DetectedResults? {
+        if (rectangle.shortSide < detectionModel.detMinSize) return null
+        val points = getMiniBoxPoints(rectangle.points)
+        val left = floor(points.minOf { it[0] }).toInt().coerceIn(0, mapW - 1)
+        val right = ceil(points.maxOf { it[0] }).toInt().coerceIn(0, mapW - 1)
+        val top = floor(points.minOf { it[1] }).toInt().coerceIn(0, mapH - 1)
+        val bottom = ceil(points.maxOf { it[1] }).toInt().coerceIn(0, mapH - 1)
+        if (left >= right || top >= bottom) return null
+        val shifted = points.map {
+            BoxPoint(
+                (it[0] - left).roundToInt().coerceIn(0, right - left),
+                (it[1] - top).roundToInt().coerceIn(0, bottom - top),
+            )
+        }
+        val score = scoreRegion(ScoreRegion(left, top, right - left + 1, bottom - top + 1, shifted))
+        if (score < detectionModel.detBoxThresh) return null
+        val expanded = unclipPolygon(points)
+        if (expanded.isEmpty()) return null
+        val fitted = refit(expanded)
+        if (fitted.shortSide < detectionModel.detMinSize + 2) return null
+        val scaled = getMiniBoxPoints(fitted.points).map {
+            BoxPoint(
+                (it[0] / mapW * srcW).roundToInt().coerceIn(0, srcW),
+                (it[1] / mapH * srcH).roundToInt().coerceIn(0, srcH),
+            )
+        }
+        return DetectedResults(scaled, score)
+    }
 
     /**
      * Sorts 4 rectangle corner points into clockwise order:
@@ -411,43 +351,34 @@ public abstract class PaddleOcrDetectionBase(
 
     private fun cleanup() {
         try {
-            ortSessionRef.load()?.close()
-            ortSessionRef.store(null)
+            inputBuffer.close()
+        } catch (e: Exception) {
+            logcat(LogPriority.ERROR, TAG) { "Failed to close detection input: ${e.asLog()}" }
+        }
+        try {
+            session?.close()
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, TAG) { "Failed to close session: ${e.asLog()}" }
+        } finally {
+            session = null
         }
 
         try {
-            ortEnvRef.load()?.close()
-            ortEnvRef.store(null)
+            sessionOptions?.close()
         } catch (e: Exception) {
-            logcat(LogPriority.ERROR, TAG) { "Failed to close environment: ${e.asLog()}" }
-        }
-
-        isInitialized.store(false)
-    }
-
-    public suspend fun closeSuspending() {
-        if (!isClosed.compareAndSet(false, true)) {
-            return
-        }
-
-        try {
-            mutex.withLock {
-                withTimeout(15.seconds) {
-                    cleanup()
-                }
-            }
-        } catch (e: Exception) {
-            logcat(LogPriority.ERROR, TAG) { "Error closing detection: ${e.asLog()}" }
+            logcat(LogPriority.ERROR, TAG) { "Failed to close session options: ${e.asLog()}" }
+        } finally {
+            sessionOptions = null
         }
     }
 
-    public override fun close() {
-        runBlocking {
-            closeSuspending()
-        }
-    }
+    public suspend fun closeSuspending(): Unit = close()
+
+    public override fun close(): Unit = lifetime.close()
 }
 
 private const val TAG = "PaddleOcrDetection"
+
+internal class DetectionRectangle(val shortSide: Float, val points: List<DoubleArray>)
+
+internal class ScoreRegion(val x: Int, val y: Int, val width: Int, val height: Int, val points: List<BoxPoint>)

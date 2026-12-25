@@ -74,20 +74,17 @@ with the Android actual mirroring it via `org.opencv.*`):
 
 ```kotlin
 val resizedW = recognitionResizeWidth(inputImage.width, inputImage.height) // min(ceil(48 * w/h), 320)
-resize(nativeImage.mat, resizedImage, Size(resizedW, TARGET_HEIGHT))
+Size(resizedW, TARGET_HEIGHT).use { size -> resize(nativeImage.mat, resizedImage, size) }
 resizedImage.convertTo(floatImage, CV_32FC3)
-val buffer = FloatBuffer.allocate(1 * CHANNELS * TARGET_HEIGHT * TARGET_WIDTH)
-floatImage.createIndexer<FloatIndexer>().use { indexer ->
-    for (c in 0 until CHANNELS)
-        for (y in 0 until TARGET_HEIGHT)
-            for (x in 0 until resizedW) {
-                val pixel = indexer.get(y.toLong(), x.toLong(), c.toLong())
-                buffer.put(c * TARGET_HEIGHT * TARGET_WIDTH + y * TARGET_WIDTH + x,
-                           (pixel / 255.0f - 0.5f) / 0.5f)
+recognitionTensor(env) { buffer ->
+    floatImage.createIndexer<FloatIndexer>().use { indexer ->
+        for (y in 0 until TARGET_HEIGHT) {
+            buffer.putRecognitionRow(y, resizedW) { x, c ->
+                indexer.get(y.toLong(), x.toLong(), c.toLong())
             }
+        }
+    }
 }
-OnnxTensor.createTensor(env, buffer,
-    longArrayOf(1, CHANNELS.toLong(), TARGET_HEIGHT.toLong(), TARGET_WIDTH.toLong()))
 ```
 
 Line-by-line correspondence:
@@ -98,7 +95,7 @@ Line-by-line correspondence:
 | `resized_w = int(math.ceil(imgH * ratio))`, capped at `imgW` | `min(ceil(TARGET_HEIGHT * ratio), TARGET_WIDTH)` | Equivalent for batch=1. Note it's `ceil`, not `round`. |
 | `cv2.resize(img, (resized_w, imgH))` | `resize(mat, resizedImage, Size(resizedW, TARGET_HEIGHT))` | Same default interpolation (bilinear). OpenCV sizes are `(width, height)` on both sides — a classic swap bug. |
 | `transpose((2,0,1)) / 255 - 0.5 / 0.5` | loop writes `c*H*W + y*W + x` | `transpose(2,0,1)` turns HWC BGR into CHW; the explicit loop writes channel-major, which is the same thing. The indexer is `(y, x, channel)` because OpenCV Mats stay HWC. |
-| `np.zeros((imgC, imgH, imgW))` then copy region | `FloatBuffer.allocate(...)` (zero-filled) then writes only `x < resizedW` | Padding is **zeros in normalized space** (i.e. gray 0.5 in raw pixel space), matching Python exactly. |
+| `np.zeros((imgC, imgH, imgW))` then copy region | `recognitionTensor` creates a zero-filled direct buffer and writes only `x < resizedW` | Padding is **zeros in normalized space** (gray 0.5 in raw pixel space), matching Python. |
 | BGR everywhere (`DecodeImage: img_mode: BGR`) | OpenCV Mat is BGR, channels read in order | The rec models are trained on BGR — **do not** convert to RGB here (see §5). |
 
 ## 4. Recognition postprocessing — `CTCLabelDecode` → `parseDictionary` + `ctcDecode`
