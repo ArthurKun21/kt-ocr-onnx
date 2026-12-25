@@ -61,7 +61,8 @@ public abstract class PaddleOcrDetectionBase(
     private val dispatcher = Dispatchers.Default.limitedParallelism(1)
     private val mutex = Mutex()
 
-    private val ortEnvRef = AtomicReference<OrtEnvironment?>(null)
+    // ORT borrows these options until the session closes. The environment is process-owned.
+    private var sessionOptions: OrtSession.SessionOptions? = null
     private val ortSessionRef = AtomicReference<OrtSession?>(null)
 
     private val initFailureRef = AtomicReference<Throwable?>(null)
@@ -86,15 +87,13 @@ public abstract class PaddleOcrDetectionBase(
 
             try {
                 val env = OrtEnvironment.getEnvironment()
-                ortEnvRef.store(env)
-
                 val modelBytes = detectionModel.loadModelBytes()
                 logcat(TAG) { "Detection model loaded, size: ${modelBytes.size} bytes" }
 
-                val session = OrtSession.SessionOptions().use { sessionOptions ->
-                    sessionOptions.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.EXTENDED_OPT)
-                    env.createSession(modelBytes, sessionOptions)
-                }
+                val options = OrtSession.SessionOptions()
+                sessionOptions = options
+                options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.EXTENDED_OPT)
+                val session = env.createSession(modelBytes, options)
                 ortSessionRef.store(session)
 
                 isInitialized.store(true)
@@ -171,10 +170,7 @@ public abstract class PaddleOcrDetectionBase(
             ?: throw OCRModelStateException(
                 "Detection session not initialized",
             )
-        val env = ortEnvRef.load()
-            ?: throw OCRModelStateException(
-                "Detection environment not initialized",
-            )
+        val env = OrtEnvironment.getEnvironment()
 
         val srcH = inputImage.height
         val srcW = inputImage.width
@@ -411,17 +407,17 @@ public abstract class PaddleOcrDetectionBase(
 
     private fun cleanup() {
         try {
-            ortSessionRef.load()?.close()
-            ortSessionRef.store(null)
+            ortSessionRef.exchange(null)?.close()
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, TAG) { "Failed to close session: ${e.asLog()}" }
         }
 
         try {
-            ortEnvRef.load()?.close()
-            ortEnvRef.store(null)
+            sessionOptions?.close()
         } catch (e: Exception) {
-            logcat(LogPriority.ERROR, TAG) { "Failed to close environment: ${e.asLog()}" }
+            logcat(LogPriority.ERROR, TAG) { "Failed to close session options: ${e.asLog()}" }
+        } finally {
+            sessionOptions = null
         }
 
         isInitialized.store(false)

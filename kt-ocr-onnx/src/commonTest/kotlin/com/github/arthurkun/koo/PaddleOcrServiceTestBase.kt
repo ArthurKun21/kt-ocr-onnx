@@ -81,6 +81,21 @@ abstract class PaddleOcrServiceTestBase {
     }
 
     @Test
+    fun failedSessionCreationDoesNotAffectOtherModels() = runTest {
+        val bytes = loadTestResourceBytes(defaultOcrTestCase().imagePath)
+        val service = createPaddleOcrService()
+        try {
+            assertFailsWith<OCRInitializationException> { service.detectText(bytes, InvalidDetector) }
+            assertFailsWith<OCRInitializationException> { service.recognizeText(bytes, InvalidRecognizer) }
+            assertThat(service.detectText(bytes)).isNotEmpty()
+            assertThat(service.recognizeText(bytes).text).contains("Gate of Skye")
+        } finally {
+            service.close()
+            service.close()
+        }
+    }
+
+    @Test
     fun testDetectAndRecognizeTextInvalidBytesThrows() = runTest {
         val invalidBytes = byteArrayOf(0x00, 0x11, 0x22, 0x33)
 

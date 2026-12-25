@@ -88,7 +88,8 @@ public class PaddleOcrRecognition public constructor(
     private val dispatcher = Dispatchers.Default.limitedParallelism(1)
     private val mutex = Mutex()
 
-    private val ortEnvRef = AtomicReference<OrtEnvironment?>(null)
+    // ORT borrows these options until the session closes. The environment is process-owned.
+    private var sessionOptions: OrtSession.SessionOptions? = null
     private val ortSessionRef = AtomicReference<OrtSession?>(null)
     private val dictionaryRef = AtomicReference<Map<Int, String>>(emptyMap())
 
@@ -123,17 +124,16 @@ public class PaddleOcrRecognition public constructor(
 
                 // Create ONNX Runtime environment
                 val env = OrtEnvironment.getEnvironment()
-                ortEnvRef.store(env)
 
                 // Load model from assets
                 val modelBytes = recognitionModel.loadModelBytes()
                 logcat(TAG) { "Model loaded, size: ${modelBytes.size} bytes" }
 
                 // Create session
-                val session = OrtSession.SessionOptions().use { sessionOptions ->
-                    sessionOptions.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.EXTENDED_OPT)
-                    env.createSession(modelBytes, sessionOptions)
-                }
+                val options = OrtSession.SessionOptions()
+                sessionOptions = options
+                options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.EXTENDED_OPT)
+                val session = env.createSession(modelBytes, options)
                 ortSessionRef.store(session)
 
                 isInitialized.store(true)
@@ -288,10 +288,7 @@ public class PaddleOcrRecognition public constructor(
             ?: throw OCRModelStateException(
                 "Recognition session not initialized",
             )
-        val env = ortEnvRef.load()
-            ?: throw OCRModelStateException(
-                "Recognition environment not initialized",
-            )
+        val env = OrtEnvironment.getEnvironment()
         val dictionary = dictionaryRef.load()
         if (dictionary.isEmpty()) {
             throw OCRModelStateException(
@@ -385,17 +382,17 @@ public class PaddleOcrRecognition public constructor(
      */
     private fun cleanup() {
         try {
-            ortSessionRef.load()?.close()
-            ortSessionRef.store(null)
+            ortSessionRef.exchange(null)?.close()
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, TAG) { "Failed to close session: ${e.asLog()}" }
         }
 
         try {
-            ortEnvRef.load()?.close()
-            ortEnvRef.store(null)
+            sessionOptions?.close()
         } catch (e: Exception) {
-            logcat(LogPriority.ERROR, TAG) { "Failed to close environment: ${e.asLog()}" }
+            logcat(LogPriority.ERROR, TAG) { "Failed to close session options: ${e.asLog()}" }
+        } finally {
+            sessionOptions = null
         }
 
         dictionaryRef.store(emptyMap())
