@@ -6,15 +6,40 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
+/** Owned by one detector. Its mutex spans packing, inference and tensor close. */
+internal class DetectionInputBuffer {
+    private var storage: FloatBuffer? = null
+
+    fun prepare(width: Int, height: Int): FloatBuffer {
+        val pixels = width.toLong() * height
+        val stride = CHANNELS * Float.SIZE_BYTES
+        if (width <= 0 || height <= 0 || pixels > Int.MAX_VALUE / stride) {
+            throw OCRImageProcessingException("Invalid detection size")
+        }
+        val elements = pixels.toInt() * CHANNELS
+        val buffer = storage?.takeIf { it.capacity() >= elements }
+            ?: ByteBuffer.allocateDirect(elements * Float.SIZE_BYTES)
+                .order(ByteOrder.nativeOrder())
+                .asFloatBuffer()
+                .also { storage = it }
+        // A smaller request overwrites exactly its own region. ORT checks remaining(), including
+        // the limit, when wrapping the direct buffer.
+        buffer.clear()
+        buffer.limit(elements)
+        return buffer
+    }
+
+    fun release() {
+        storage = null
+    }
+}
+
 /** Read interleaved RGB and write planar RGB directly into the ONNX input buffer. */
 @OptIn(InternalKtOcrONNXApi::class)
-internal fun detectionInput(image: CvImage, mean: FloatArray, std: FloatArray): FloatBuffer {
+internal fun DetectionInputBuffer.pack(image: CvImage, mean: FloatArray, std: FloatArray): FloatBuffer {
     val height = image.height
     val width = image.width
-    val pixels = width.toLong() * height
-    val stride = CHANNELS * Float.SIZE_BYTES
-    if (pixels <= 0 || pixels > Int.MAX_VALUE / stride) throw OCRImageProcessingException("Invalid detection size")
-    val buffer = ByteBuffer.allocateDirect(pixels.toInt() * stride).order(ByteOrder.nativeOrder()).asFloatBuffer()
+    val buffer = prepare(width, height)
     if (image is NativeMat) {
         readRgb(image, buffer, mean, std)
     } else {

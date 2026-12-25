@@ -7,16 +7,32 @@ import org.bytedeco.opencv.opencv_core.Mat
 import org.bytedeco.opencv.opencv_core.Rect
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotSame
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 @OptIn(InternalKtOcrONNXApi::class)
 class DetectionInputTest {
     @Test
+    fun storageIsReusedWithTheExactTensorLimitAndReleasedOnClose() {
+        val input = DetectionInputBuffer()
+        val large = input.prepare(128, 128)
+        large.position(100)
+        val small = input.prepare(32, 64)
+        assertSame(large, small)
+        assertEquals(0, small.position())
+        assertEquals(32 * 64 * 3, small.remaining())
+        assertEquals(128 * 128 * 3, input.prepare(128, 128).remaining())
+        input.release()
+        assertNotSame(large, input.prepare(128, 128))
+    }
+
+    @Test
     fun normalizationMatchesReferenceForStridedRgbAndFloat() {
         val mean = floatArrayOf(0.485f, 0.456f, 0.406f)
         val std = floatArrayOf(0.229f, 0.224f, 0.225f)
         fun checkPixels(image: NativeMat) {
-            val buffer = detectionInput(image, mean, std)
+            val buffer = DetectionInputBuffer().pack(image, mean, std)
             assertTrue(buffer.isDirect)
             assertEquals(18, buffer.remaining())
             for (y in 0..1) {

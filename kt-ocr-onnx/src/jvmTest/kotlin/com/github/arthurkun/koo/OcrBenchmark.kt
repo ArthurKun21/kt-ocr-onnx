@@ -15,7 +15,7 @@ import kotlin.math.ceil
 import kotlin.test.Test
 import kotlin.time.measureTime
 
-/** Opt in with OCR_BENCHMARK=30 and rerun jvmTest with --tests '*OcrBenchmark' --rerun. */
+/** Opt in with OCR_BENCHMARK=30 and run jvmTest with --tests '*OcrBenchmark'. */
 class OcrBenchmark {
     @Test
     fun measurePipeline() {
@@ -26,18 +26,7 @@ class OcrBenchmark {
         val reload = System.getenv("OCR_RELOAD") == "true"
         val lines = resource("pipeline/lines.png")
         val small = resource("ocr/noble-phantasm-en/image.png")
-        val square = BufferedImage(960, 960, BufferedImage.TYPE_INT_RGB)
-        val graphics = square.createGraphics()
-        try {
-            graphics.fillRect(0, 0, 960, 960)
-            graphics.drawImage(ImageIO.read(lines.inputStream()), 0, 0, null)
-        } finally {
-            graphics.dispose()
-        }
-        val large = ByteArrayOutputStream().use { out ->
-            ImageIO.write(square, "png", out)
-            out.toByteArray()
-        }
+        val large = page(lines, 960, 960)
         println("samples=$samples callers=$callers reload=$reload java=${System.getProperty("java.version")}")
         runBlocking {
             PaddleOcrService(
@@ -68,6 +57,13 @@ class OcrBenchmark {
                 measure("recognize") { service.recognizeText(small) }
                 measure("pipeline") { service.detectAndRecognizeText(lines) }
                 measure("detect960") { service.detectText(large) }
+                if (System.getenv("OCR_LARGE") == "true") {
+                    val hd = page(lines, 1920, 1080, columns = 4, rows = 4)
+                    val photoSize = page(lines, 4032, 3024, columns = 4, rows = 4)
+                    measure("detect1080p") { service.detectText(hd) }
+                    measure("detect12MP") { service.detectText(photoSize) }
+                    measure("densePipeline") { service.detectAndRecognizeText(hd) }
+                }
             }
             memory("closed")
         }
@@ -75,6 +71,26 @@ class OcrBenchmark {
 
     private fun resource(path: String) = checkNotNull(javaClass.classLoader.getResourceAsStream(path))
         .use { it.readBytes() }
+
+    private fun page(bytes: ByteArray, width: Int, height: Int, columns: Int = 1, rows: Int = 1): ByteArray {
+        val image = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
+        val tile = ImageIO.read(bytes.inputStream())
+        val graphics = image.createGraphics()
+        try {
+            graphics.fillRect(0, 0, width, height)
+            for (x in 0 until columns) {
+                for (y in 0 until rows) {
+                    graphics.drawImage(tile, x * width / columns, y * height / rows, null)
+                }
+            }
+        } finally {
+            graphics.dispose()
+        }
+        return ByteArrayOutputStream().use { out ->
+            ImageIO.write(image, "png", out)
+            out.toByteArray()
+        }
+    }
 
     private fun memory(label: String) {
         val heap = ManagementFactory.getMemoryMXBean().heapMemoryUsage.used

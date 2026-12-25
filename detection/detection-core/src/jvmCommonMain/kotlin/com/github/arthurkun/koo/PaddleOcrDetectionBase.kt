@@ -59,6 +59,7 @@ public abstract class PaddleOcrDetectionBase(
 
     private val lifetime = OcrLifetime(::cleanup)
     private val mutex = Mutex()
+    private val inputBuffer = DetectionInputBuffer()
 
     // ORT borrows these options until the session closes. The environment is process-owned.
     private var sessionOptions: OrtSession.SessionOptions? = null
@@ -180,9 +181,9 @@ public abstract class PaddleOcrDetectionBase(
         val resizeW = max((w * ratio / roundTo).roundToInt() * roundTo, roundTo)
 
         val buffer = if (resizeH == h && resizeW == w) {
-            detectionInput(inputImage, mean, std)
+            inputBuffer.pack(inputImage, mean, std)
         } else {
-            inputImage.resizeTo(resizeH, resizeW).use { detectionInput(it, mean, std) }
+            inputImage.resizeTo(resizeH, resizeW).use { inputBuffer.pack(it, mean, std) }
         }
 
         val tensor = OnnxTensor.createTensor(
@@ -349,6 +350,7 @@ public abstract class PaddleOcrDetectionBase(
     }
 
     private fun cleanup() {
+        inputBuffer.release()
         try {
             session?.close()
         } catch (e: Exception) {
