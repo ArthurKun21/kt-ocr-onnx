@@ -26,13 +26,15 @@ import org.bytedeco.opencv.opencv_core.Mat
  */
 @OptIn(InternalKtOcrONNXApi::class)
 public actual class PaddleOcrService public constructor(
-    private val recognitionModel: RecognitionModel = BaseRecognitionModel,
+    internal actual val recognitionModel: RecognitionModel = BaseRecognitionModel,
     private val recognitionModelCachePolicy: RecognitionModelCachePolicy = RecognitionModelCachePolicy.KEEP_IN_MEMORY,
-    private val detectionModel: DetectionModel = BaseDetectionModel,
+    internal actual val detectionModel: DetectionModel = BaseDetectionModel,
     private val detectionModelCachePolicy: DetectionModelCachePolicy = DetectionModelCachePolicy.KEEP_IN_MEMORY,
 ) : JvmOcrApi {
 
     private val runtime = OcrRuntime(detectionModelCachePolicy, recognitionModelCachePolicy, ::PaddleOcrDetection)
+
+    internal actual fun checkOpen(): Unit = runtime.checkOpen()
 
     actual override suspend fun detectText(
         byteArray: ByteArray,
@@ -89,7 +91,7 @@ public actual class PaddleOcrService public constructor(
     }
 
     public suspend fun detectAndRecognizeText(mat: Mat): List<OcrResult> {
-        return detectAndRecognizeText(mat, recognitionModel)
+        return detectAndRecognizeText(mat, recognitionModel, detectionModel)
     }
 
     override suspend fun detectAndRecognizeText(

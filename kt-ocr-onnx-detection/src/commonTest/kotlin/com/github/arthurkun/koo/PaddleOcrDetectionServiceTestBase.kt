@@ -81,6 +81,16 @@ abstract class PaddleOcrDetectionServiceTestBase {
     }
 
     @Test
+    fun constructorDetectorIsUsedThroughInterface() = runTest {
+        val bytes = loadTestResourceBytes(defaultDetectionTestCase().imagePath)
+        val model = CountingDetectionModel()
+        createPaddleOcrDetectionService(model).use { service ->
+            service.detectText(bytes)
+            assertThat(model.modelLoadCount).isEqualTo(1)
+        }
+    }
+
+    @Test
     fun testDetectReturnsBoxes() = runTest {
         for (testCase in loadDetectionTestCases()) {
             val boxes = detectionService.detectText(loadTestResourceBytes(testCase.imagePath))

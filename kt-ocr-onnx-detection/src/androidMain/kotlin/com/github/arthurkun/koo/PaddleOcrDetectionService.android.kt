@@ -16,7 +16,7 @@ import org.opencv.core.Mat
 @OptIn(InternalKtOcrONNXApi::class)
 public actual class PaddleOcrDetectionService public constructor(
     platformContext: Context,
-    private val detectionModel: DetectionModel = BaseDetectionModel,
+    internal actual val detectionModel: DetectionModel = BaseDetectionModel,
     private val detectionModelCachePolicy: DetectionModelCachePolicy = DetectionModelCachePolicy.KEEP_IN_MEMORY,
 ) : AndroidDetectionApi {
 
@@ -26,6 +26,8 @@ public actual class PaddleOcrDetectionService public constructor(
 
     private val context: Context = platformContext.applicationContext ?: platformContext
     private val detections = DetectionModelManager(detectionModelCachePolicy, createDetection = ::PaddleOcrDetection)
+
+    internal actual fun checkOpen(): Unit = detections.checkOpen()
 
     public actual override suspend fun detectText(
         byteArray: ByteArray,
@@ -62,9 +64,9 @@ public actual class PaddleOcrDetectionService public constructor(
     private suspend fun detectTextInternal(image: CvImage, detection: PaddleOcrDetectionBase): List<DetectedResults> =
         detection.detect(image)
 
-    private fun readUriBytes(uri: Uri): ByteArray {
-        return context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw OCRIOException("Failed to open input stream for URI: $uri")
+    private suspend fun readUriBytes(uri: Uri): ByteArray = readInput {
+        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw OCRIOException("Failed to open image URI")
     }
 
     public actual override fun close(): Unit = detections.closeWhenIdle()

@@ -79,6 +79,35 @@ class PaddleOcrServiceJvmTest : PaddleOcrServiceTestBase() {
     }
 
     @Test
+    fun configuredModelsThroughMatAndFileOverloads() = runTest {
+        val bytes = loadTestResourceBytes("pipeline/lines.png")
+        val file = Files.createTempFile("ocr-lines", ".png")
+        try {
+            Files.write(file, bytes)
+            val detector = CountingDetectionModel()
+            val recognizer = CountingRecognitionModel()
+            PaddleOcrService(
+                recognitionModel = recognizer,
+                detectionModel = detector,
+                detectionModelCachePolicy = DetectionModelCachePolicy.LOAD_EACH_TIME,
+                recognitionModelCachePolicy = RecognitionModelCachePolicy.LOAD_EACH_TIME,
+            ).use { service ->
+                val api: JvmOcrApi = service
+                NativeMat.fromByteArray(bytes, true).use { image ->
+                    val actual = service.detectAndRecognizeText(image.mat)
+                    assertThat(api.detectAndRecognizeText(image.mat)).isEqualTo(actual)
+                    assertThat(api.detectAndRecognizeText(file.toString())).isEqualTo(actual)
+                    assertThat(api.detectAndRecognizeText(kotlinx.io.files.Path(file.toString()))).isEqualTo(actual)
+                }
+                assertThat(detector.modelLoadCount).isEqualTo(4)
+                assertThat(recognizer.modelLoadCount).isEqualTo(4)
+            }
+        } finally {
+            Files.deleteIfExists(file)
+        }
+    }
+
+    @Test
     fun recognitionConvertsGrayscaleAndBgraAndRejectsTwoChannels() = runTest {
         val bytes = loadTestResourceBytes(defaultOcrTestCase().imagePath)
         val api = paddleOcrService as JvmOcrApi

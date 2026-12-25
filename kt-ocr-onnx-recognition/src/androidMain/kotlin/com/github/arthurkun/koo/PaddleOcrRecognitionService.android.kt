@@ -16,7 +16,7 @@ import org.opencv.core.Mat
 @OptIn(InternalKtOcrONNXApi::class)
 public actual class PaddleOcrRecognitionService public constructor(
     platformContext: Context,
-    private val recognitionModel: RecognitionModel = BaseRecognitionModel,
+    internal actual val recognitionModel: RecognitionModel = BaseRecognitionModel,
     private val recognitionModelCachePolicy: RecognitionModelCachePolicy = RecognitionModelCachePolicy.KEEP_IN_MEMORY,
 ) : AndroidRecognitionApi {
 
@@ -26,6 +26,8 @@ public actual class PaddleOcrRecognitionService public constructor(
 
     private val context: Context = platformContext.applicationContext ?: platformContext
     private val recognitions = RecognitionModelManager(recognitionModelCachePolicy)
+
+    internal actual fun checkOpen(): Unit = recognitions.checkOpen()
 
     public actual override suspend fun recognizeText(
         byteArray: ByteArray,
@@ -62,9 +64,9 @@ public actual class PaddleOcrRecognitionService public constructor(
     private suspend fun recognizeTextInternal(image: CvImage, recognition: PaddleOcrRecognition): RecognitionResult =
         recognition.detectText(image)
 
-    private fun readUriBytes(uri: Uri): ByteArray {
-        return context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw OCRIOException("Failed to open input stream for URI: $uri")
+    private suspend fun readUriBytes(uri: Uri): ByteArray = readInput {
+        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw OCRIOException("Failed to open image URI")
     }
 
     public actual override fun close(): Unit = recognitions.closeWhenIdle()

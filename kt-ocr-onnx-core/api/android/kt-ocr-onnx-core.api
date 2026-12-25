@@ -72,6 +72,10 @@ public final class com/github/arthurkun/koo/OCRModelStateException : com/github/
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 }
 
+public final class com/github/arthurkun/koo/OcrInputKt {
+	public static final fun readOcrInput (Lkotlin/jvm/functions/Function0;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
 public final class com/github/arthurkun/koo/OcrLifetime : java/lang/AutoCloseable {
 	public fun <init> (Lkotlin/jvm/functions/Function0;)V
 	public final fun checkOpen ()V

@@ -34,9 +34,9 @@ import org.opencv.core.Mat
 @OptIn(InternalKtOcrONNXApi::class)
 public actual class PaddleOcrService public constructor(
     platformContext: Context,
-    private val recognitionModel: RecognitionModel = BaseRecognitionModel,
+    internal actual val recognitionModel: RecognitionModel = BaseRecognitionModel,
     private val recognitionModelCachePolicy: RecognitionModelCachePolicy = RecognitionModelCachePolicy.KEEP_IN_MEMORY,
-    private val detectionModel: DetectionModel = BaseDetectionModel,
+    internal actual val detectionModel: DetectionModel = BaseDetectionModel,
     private val detectionModelCachePolicy: DetectionModelCachePolicy = DetectionModelCachePolicy.KEEP_IN_MEMORY,
 ) : AndroidOcrApi {
 
@@ -47,6 +47,8 @@ public actual class PaddleOcrService public constructor(
     private val context: Context = platformContext.applicationContext ?: platformContext
 
     private val runtime = OcrRuntime(detectionModelCachePolicy, recognitionModelCachePolicy, ::PaddleOcrDetection)
+
+    internal actual fun checkOpen(): Unit = runtime.checkOpen()
 
     actual override suspend fun detectText(
         byteArray: ByteArray,
@@ -103,7 +105,7 @@ public actual class PaddleOcrService public constructor(
     }
 
     public suspend fun detectAndRecognizeText(bitmap: Bitmap): List<OcrResult> {
-        return detectAndRecognizeText(bitmap, recognitionModel)
+        return detectAndRecognizeText(bitmap, recognitionModel, detectionModel)
     }
 
     override suspend fun detectAndRecognizeText(
@@ -139,7 +141,7 @@ public actual class PaddleOcrService public constructor(
     }
 
     public suspend fun detectAndRecognizeText(uri: Uri): List<OcrResult> {
-        return detectAndRecognizeText(uri, recognitionModel)
+        return detectAndRecognizeText(uri, recognitionModel, detectionModel)
     }
 
     override suspend fun detectAndRecognizeText(
@@ -175,7 +177,7 @@ public actual class PaddleOcrService public constructor(
     }
 
     public suspend fun detectAndRecognizeText(mat: Mat): List<OcrResult> {
-        return detectAndRecognizeText(mat, recognitionModel)
+        return detectAndRecognizeText(mat, recognitionModel, detectionModel)
     }
 
     override suspend fun detectAndRecognizeText(
@@ -215,11 +217,9 @@ public actual class PaddleOcrService public constructor(
         )
     }
 
-    private fun readUriBytes(uri: Uri): ByteArray {
-        return context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw OCRIOException(
-                "Failed to open input stream for URI: $uri",
-            )
+    private suspend fun readUriBytes(uri: Uri): ByteArray = readInput {
+        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw OCRIOException("Failed to open image URI")
     }
 
     actual override fun close(): Unit = runtime.close()

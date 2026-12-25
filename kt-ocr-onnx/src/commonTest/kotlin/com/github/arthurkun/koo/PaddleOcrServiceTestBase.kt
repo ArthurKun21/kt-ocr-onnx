@@ -15,6 +15,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.Buffer
 import kotlin.math.abs
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -82,6 +83,36 @@ abstract class PaddleOcrServiceTestBase {
             assertRecognizedTextMatchesBaseline(results, testCase)
             assertDetectedBoxesMatchBaseline(results.map { it.box }, testCase.expectedBoxes)
         }
+    }
+
+    @Test
+    fun configuredModelsAreDefaultsAndCanBeExplicitlyOverridden() = runTest {
+        val bytes = loadTestResourceBytes("pipeline/lines.png")
+        val detector = CountingDetectionModel()
+        val recognizer = CountingRecognitionModel()
+        val api = createPaddleOcrService(
+            detectionModel = detector,
+            recognitionModel = recognizer,
+            detectionModelCachePolicy = DetectionModelCachePolicy.LOAD_EACH_TIME,
+            recognitionModelCachePolicy = RecognitionModelCachePolicy.LOAD_EACH_TIME,
+        )
+        api.use {
+            api.detectAndRecognizeText(bytes)
+            assertThat(detector.modelLoadCount).isEqualTo(1)
+            assertThat(recognizer.modelLoadCount).isEqualTo(1)
+            val source = Buffer().apply { write(bytes) }
+            api.detectAndRecognizeText(source, recognitionModel = BaseRecognitionModel)
+            assertThat(detector.modelLoadCount).isEqualTo(2)
+            assertThat(recognizer.modelLoadCount).isEqualTo(1)
+            api.detectAndRecognizeText(bytes, detectionModel = BaseDetectionModel)
+            assertThat(detector.modelLoadCount).isEqualTo(2)
+            assertThat(recognizer.modelLoadCount).isEqualTo(2)
+        }
+        val source = Buffer().apply { write(bytes) }
+        assertFailsWith<OCRClosedException> { api.recognizeText(source) }
+        assertThat(source.size).isEqualTo(bytes.size.toLong())
+        assertFailsWith<OCRClosedException> { api.detectText("missing/closed.png") }
+        assertFailsWith<OCRIOException> { paddleOcrService.detectText("missing/unknown.png") }
     }
 
     @Test

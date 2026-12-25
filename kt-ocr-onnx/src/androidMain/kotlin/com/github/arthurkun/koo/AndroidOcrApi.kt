@@ -3,9 +3,7 @@ package com.github.arthurkun.koo
 import android.graphics.Bitmap
 import android.net.Uri
 import com.github.arthurkun.koo.detection.DetectionModel
-import com.github.arthurkun.koo.detection.base.BaseDetectionModel
 import com.github.arthurkun.koo.recognition.RecognitionModel
-import com.github.arthurkun.koo.recognition.base.BaseRecognitionModel
 import org.opencv.core.Mat
 
 /**
@@ -23,7 +21,7 @@ public interface AndroidOcrApi : OcrApi {
      */
     public suspend fun detectText(
         bitmap: Bitmap,
-        detectionModel: DetectionModel = BaseDetectionModel,
+        detectionModel: DetectionModel = defaultDetector,
     ): List<DetectedResults>
 
     /**
@@ -35,7 +33,7 @@ public interface AndroidOcrApi : OcrApi {
      */
     public suspend fun recognizeText(
         bitmap: Bitmap,
-        recognitionModel: RecognitionModel = BaseRecognitionModel,
+        recognitionModel: RecognitionModel = defaultRecognizer,
     ): RecognitionResult
 
     /**
@@ -48,8 +46,8 @@ public interface AndroidOcrApi : OcrApi {
      */
     public suspend fun detectAndRecognizeText(
         bitmap: Bitmap,
-        recognitionModel: RecognitionModel = BaseRecognitionModel,
-        detectionModel: DetectionModel = BaseDetectionModel,
+        recognitionModel: RecognitionModel = defaultRecognizer,
+        detectionModel: DetectionModel = defaultDetector,
     ): List<OcrResult>
 
     /**
@@ -61,7 +59,7 @@ public interface AndroidOcrApi : OcrApi {
      */
     public suspend fun detectText(
         uri: Uri,
-        detectionModel: DetectionModel = BaseDetectionModel,
+        detectionModel: DetectionModel = defaultDetector,
     ): List<DetectedResults>
 
     /**
@@ -73,7 +71,7 @@ public interface AndroidOcrApi : OcrApi {
      */
     public suspend fun recognizeText(
         uri: Uri,
-        recognitionModel: RecognitionModel = BaseRecognitionModel,
+        recognitionModel: RecognitionModel = defaultRecognizer,
     ): RecognitionResult
 
     /**
@@ -86,8 +84,8 @@ public interface AndroidOcrApi : OcrApi {
      */
     public suspend fun detectAndRecognizeText(
         uri: Uri,
-        recognitionModel: RecognitionModel = BaseRecognitionModel,
-        detectionModel: DetectionModel = BaseDetectionModel,
+        recognitionModel: RecognitionModel = defaultRecognizer,
+        detectionModel: DetectionModel = defaultDetector,
     ): List<OcrResult>
 
     /**
@@ -99,7 +97,7 @@ public interface AndroidOcrApi : OcrApi {
      */
     public suspend fun detectText(
         mat: Mat,
-        detectionModel: DetectionModel = BaseDetectionModel,
+        detectionModel: DetectionModel = defaultDetector,
     ): List<DetectedResults>
 
     /**
@@ -111,7 +109,7 @@ public interface AndroidOcrApi : OcrApi {
      */
     public suspend fun recognizeText(
         mat: Mat,
-        recognitionModel: RecognitionModel = BaseRecognitionModel,
+        recognitionModel: RecognitionModel = defaultRecognizer,
     ): RecognitionResult
 
     /**
@@ -124,7 +122,7 @@ public interface AndroidOcrApi : OcrApi {
      */
     public suspend fun detectAndRecognizeText(
         mat: Mat,
-        recognitionModel: RecognitionModel = BaseRecognitionModel,
-        detectionModel: DetectionModel = BaseDetectionModel,
+        recognitionModel: RecognitionModel = defaultRecognizer,
+        detectionModel: DetectionModel = defaultDetector,
     ): List<OcrResult>
 }

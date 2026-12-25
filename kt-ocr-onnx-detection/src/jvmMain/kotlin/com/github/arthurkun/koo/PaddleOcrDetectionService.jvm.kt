@@ -10,11 +10,13 @@ import org.bytedeco.opencv.opencv_core.Mat
 
 @OptIn(InternalKtOcrONNXApi::class)
 public actual class PaddleOcrDetectionService public constructor(
-    private val detectionModel: DetectionModel = BaseDetectionModel,
+    internal actual val detectionModel: DetectionModel = BaseDetectionModel,
     private val detectionModelCachePolicy: DetectionModelCachePolicy = DetectionModelCachePolicy.KEEP_IN_MEMORY,
 ) : JvmDetectionApi {
 
     private val detections = DetectionModelManager(detectionModelCachePolicy, createDetection = ::PaddleOcrDetection)
+
+    internal actual fun checkOpen(): Unit = detections.checkOpen()
 
     public actual override suspend fun detectText(
         byteArray: ByteArray,
