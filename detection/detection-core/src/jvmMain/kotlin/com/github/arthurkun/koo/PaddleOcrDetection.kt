@@ -29,9 +29,10 @@ import kotlin.math.roundToInt
  */
 @InternalKtOcrONNXApi
 public class PaddleOcrDetection(
-    scope: CoroutineScope,
     detectionModel: DetectionModel,
-) : PaddleOcrDetectionBase(scope, detectionModel) {
+) : PaddleOcrDetectionBase(detectionModel) {
+    @Suppress("UNUSED_PARAMETER")
+    public constructor(scope: CoroutineScope, detectionModel: DetectionModel) : this(detectionModel)
 
     override fun dbPostProcess(
         probMap: Array<FloatArray>,

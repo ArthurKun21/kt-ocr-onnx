@@ -14,22 +14,19 @@ import com.github.micycle1.clipper2.offset.JoinType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import logcat.LogPriority
 import logcat.asLog
 import logcat.logcat
 import java.nio.FloatBuffer
-import kotlin.concurrent.atomics.AtomicBoolean
-import kotlin.concurrent.atomics.AtomicReference
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * Abstract base class for text detection using a PaddleOCR DB (Differentiable Binarization) ONNX
@@ -54,85 +51,32 @@ import kotlin.time.Duration.Companion.seconds
  */
 @InternalKtOcrONNXApi
 public abstract class PaddleOcrDetectionBase(
-    @Suppress("UNUSED_PARAMETER") scope: CoroutineScope,
     protected val detectionModel: DetectionModel,
 ) : AutoCloseable {
+    @Suppress("UNUSED_PARAMETER")
+    public constructor(scope: CoroutineScope, detectionModel: DetectionModel) : this(detectionModel)
 
-    private val dispatcher = Dispatchers.Default.limitedParallelism(1)
+    private val lifetime = OcrLifetime(::cleanup)
     private val mutex = Mutex()
 
     // ORT borrows these options until the session closes. The environment is process-owned.
     private var sessionOptions: OrtSession.SessionOptions? = null
-    private val ortSessionRef = AtomicReference<OrtSession?>(null)
+    private var session: OrtSession? = null
 
-    private val initFailureRef = AtomicReference<Throwable?>(null)
-    private val isInitialized = AtomicBoolean(false)
-    private val isClosed = AtomicBoolean(false)
-
-    private suspend fun initializeModel() = withContext(dispatcher) {
-        mutex.withLock {
-            if (isInitialized.load()) {
-                return@withLock
-            }
-
-            initFailureRef.load()?.let { failure ->
-                throw if (failure is OCRException) {
-                    failure
-                } else {
-                    OCRInitializationException("Detection model initialization failed", cause = failure)
-                }
-            }
-
-            logcat(TAG) { "Initializing PaddleOCR detection model..." }
-
-            try {
-                val env = OrtEnvironment.getEnvironment()
-                val modelBytes = detectionModel.loadModelBytes()
-                logcat(TAG) { "Detection model loaded, size: ${modelBytes.size} bytes" }
-
-                val options = OrtSession.SessionOptions()
-                sessionOptions = options
-                options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.EXTENDED_OPT)
-                val session = env.createSession(modelBytes, options)
-                ortSessionRef.store(session)
-
-                isInitialized.store(true)
-                logcat(LogPriority.INFO, TAG) { "PaddleOCR detection initialized successfully" }
-            } catch (t: Throwable) {
-                if (t is CancellationException) {
-                    cleanup()
-                    throw t
-                }
-
-                initFailureRef.store(t)
-                logcat(LogPriority.ERROR, TAG) { "Failed to initialize detection: ${t.asLog()}" }
-                cleanup()
-                throw OCRInitializationException("Failed to initialize detection model", cause = t)
-            }
-        }
-    }
-
-    private suspend fun ensureInitialized() {
-        if (isClosed.load()) {
-            throw OCRClosedException("Detection model is already closed")
-        }
-
-        initFailureRef.load()?.let { failure ->
-            throw if (failure is OCRException) {
-                failure
-            } else {
-                OCRInitializationException("Detection model initialization failed", cause = failure)
-            }
-        }
-
-        if (!isInitialized.load()) {
-            initializeModel()
-        }
-
-        if (!isInitialized.load()) {
-            throw OCRInitializationException(
-                "Detection model initialization failed",
-            )
+    private suspend fun initializeModel(): OrtSession {
+        try {
+            val bytes = detectionModel.loadModelBytes()
+            currentCoroutineContext().ensureActive()
+            val options = OrtSession.SessionOptions()
+            sessionOptions = options
+            options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.EXTENDED_OPT)
+            return OrtEnvironment.getEnvironment().createSession(bytes, options).also { session = it }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw OCRInitializationException("Failed to initialize detection model", cause = e)
+        } finally {
+            if (session == null) cleanup()
         }
     }
 
@@ -142,14 +86,14 @@ public abstract class PaddleOcrDetectionBase(
      * @param image Input image in RGB order.
      * @return List of detected text region boxes with scores
      */
-    public suspend fun detect(image: CvImage): List<DetectedResults> {
-        ensureInitialized()
-
-        return mutex.withLock {
-            withContext(dispatcher) {
+    public suspend fun detect(image: CvImage): List<DetectedResults> = lifetime.withRequest {
+        withContext(Dispatchers.Default) {
+            mutex.withLock {
+                val activeSession = session ?: initializeModel()
+                currentCoroutineContext().ensureActive()
                 try {
-                    runDetection(image)
-                } catch (t: Throwable) {
+                    runDetection(image, activeSession)
+                } catch (t: Exception) {
                     if (t is CancellationException) {
                         throw t
                     }
@@ -165,11 +109,7 @@ public abstract class PaddleOcrDetectionBase(
         }
     }
 
-    private fun runDetection(inputImage: CvImage): List<DetectedResults> {
-        val session = ortSessionRef.load()
-            ?: throw OCRModelStateException(
-                "Detection session not initialized",
-            )
+    private fun runDetection(inputImage: CvImage, session: OrtSession): List<DetectedResults> {
         val env = OrtEnvironment.getEnvironment()
 
         val srcH = inputImage.height
@@ -407,9 +347,11 @@ public abstract class PaddleOcrDetectionBase(
 
     private fun cleanup() {
         try {
-            ortSessionRef.exchange(null)?.close()
+            session?.close()
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, TAG) { "Failed to close session: ${e.asLog()}" }
+        } finally {
+            session = null
         }
 
         try {
@@ -419,31 +361,11 @@ public abstract class PaddleOcrDetectionBase(
         } finally {
             sessionOptions = null
         }
-
-        isInitialized.store(false)
     }
 
-    public suspend fun closeSuspending() {
-        if (!isClosed.compareAndSet(false, true)) {
-            return
-        }
+    public suspend fun closeSuspending(): Unit = close()
 
-        try {
-            mutex.withLock {
-                withTimeout(15.seconds) {
-                    cleanup()
-                }
-            }
-        } catch (e: Exception) {
-            logcat(LogPriority.ERROR, TAG) { "Error closing detection: ${e.asLog()}" }
-        }
-    }
-
-    public override fun close() {
-        runBlocking {
-            closeSuspending()
-        }
-    }
+    public override fun close(): Unit = lifetime.close()
 }
 
 private const val TAG = "PaddleOcrDetection"

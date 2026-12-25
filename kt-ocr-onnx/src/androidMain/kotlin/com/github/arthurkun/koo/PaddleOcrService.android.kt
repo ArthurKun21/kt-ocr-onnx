@@ -19,14 +19,8 @@ import com.github.arthurkun.koo.imaging.withRgbCvImageFromMat
 import com.github.arthurkun.koo.recognition.RecognitionModel
 import com.github.arthurkun.koo.recognition.RecognitionModelCachePolicy
 import com.github.arthurkun.koo.recognition.base.BaseRecognitionModel
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.runBlocking
 import logcat.logcat
 import org.opencv.core.Mat
-import kotlin.concurrent.atomics.AtomicBoolean
 
 /**
  * OCR Service that combines [PaddleOcrDetection] and [PaddleOcrRecognition]
@@ -47,27 +41,13 @@ public actual class PaddleOcrService public constructor(
 
     private val context: Context = platformContext.applicationContext ?: platformContext
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val isClosed = AtomicBoolean(false)
-
-    private val detections = DetectionModelManager(
-        scope = scope,
-        cachePolicy = detectionModelCachePolicy,
-        isOpen = { !isClosed.load() },
-    ) { model ->
-        PaddleOcrDetection(scope, model)
-    }
-    private val recognitions = RecognitionModelManager(
-        scope = scope,
-        cachePolicy = recognitionModelCachePolicy,
-        isOpen = { !isClosed.load() },
-    )
+    private val runtime = OcrRuntime(detectionModelCachePolicy, recognitionModelCachePolicy, ::PaddleOcrDetection)
 
     actual override suspend fun detectText(
         byteArray: ByteArray,
         detectionModel: DetectionModel,
     ): List<DetectedResults> {
-        return detections.withDetection(detectionModel) { detection ->
+        return runtime.withDetection(detectionModel) { detection ->
             withRgbCvImageFromByteArray(byteArray) { detectTextInternal(it, detection) }
         }
     }
@@ -76,7 +56,7 @@ public actual class PaddleOcrService public constructor(
         byteArray: ByteArray,
         recognitionModel: RecognitionModel,
     ): RecognitionResult {
-        return recognitions.withRecognition(recognitionModel) { recognition ->
+        return runtime.withRecognition(recognitionModel) { recognition ->
             withCvImageFromByteArray(byteArray) { recognizeTextInternal(it, recognition) }
         }
     }
@@ -86,11 +66,9 @@ public actual class PaddleOcrService public constructor(
         recognitionModel: RecognitionModel,
         detectionModel: DetectionModel,
     ): List<OcrResult> {
-        return recognitions.withRecognition(recognitionModel) { recognition ->
-            detections.withDetection(detectionModel) { detection ->
-                withRgbCvImageFromByteArray(byteArray) {
-                    detectAndRecognizeTextInternal(it, detection, recognition)
-                }
+        return runtime.withBoth(detectionModel, recognitionModel) { detection, recognition ->
+            withRgbCvImageFromByteArray(byteArray) {
+                detectAndRecognizeTextInternal(it, detection, recognition)
             }
         }
     }
@@ -101,7 +79,7 @@ public actual class PaddleOcrService public constructor(
         bitmap: Bitmap,
         detectionModel: DetectionModel,
     ): List<DetectedResults> {
-        return detections.withDetection(detectionModel) { detection ->
+        return runtime.withDetection(detectionModel) { detection ->
             withRgbCvImageFromBitmap(bitmap) { detectTextInternal(it, detection) }
         }
     }
@@ -114,7 +92,7 @@ public actual class PaddleOcrService public constructor(
         bitmap: Bitmap,
         recognitionModel: RecognitionModel,
     ): RecognitionResult {
-        return recognitions.withRecognition(recognitionModel) { recognition ->
+        return runtime.withRecognition(recognitionModel) { recognition ->
             withBgrCvImageFromBitmap(bitmap) { recognizeTextInternal(it, recognition) }
         }
     }
@@ -128,11 +106,9 @@ public actual class PaddleOcrService public constructor(
         recognitionModel: RecognitionModel,
         detectionModel: DetectionModel,
     ): List<OcrResult> {
-        return recognitions.withRecognition(recognitionModel) { recognition ->
-            detections.withDetection(detectionModel) { detection ->
-                withRgbCvImageFromBitmap(bitmap) {
-                    detectAndRecognizeTextInternal(it, detection, recognition)
-                }
+        return runtime.withBoth(detectionModel, recognitionModel) { detection, recognition ->
+            withRgbCvImageFromBitmap(bitmap) {
+                detectAndRecognizeTextInternal(it, detection, recognition)
             }
         }
     }
@@ -175,7 +151,7 @@ public actual class PaddleOcrService public constructor(
         mat: Mat,
         detectionModel: DetectionModel,
     ): List<DetectedResults> {
-        return detections.withDetection(detectionModel) { detection ->
+        return runtime.withDetection(detectionModel) { detection ->
             withRgbCvImageFromMat(mat) { detectTextInternal(it, detection) }
         }
     }
@@ -188,7 +164,7 @@ public actual class PaddleOcrService public constructor(
         mat: Mat,
         recognitionModel: RecognitionModel,
     ): RecognitionResult {
-        return recognitions.withRecognition(recognitionModel) { recognition ->
+        return runtime.withRecognition(recognitionModel) { recognition ->
             withCvImageFromMat(mat) { recognizeTextInternal(it, recognition) }
         }
     }
@@ -202,11 +178,9 @@ public actual class PaddleOcrService public constructor(
         recognitionModel: RecognitionModel,
         detectionModel: DetectionModel,
     ): List<OcrResult> {
-        return recognitions.withRecognition(recognitionModel) { recognition ->
-            detections.withDetection(detectionModel) { detection ->
-                withRgbCvImageFromMat(mat) {
-                    detectAndRecognizeTextInternal(it, detection, recognition)
-                }
+        return runtime.withBoth(detectionModel, recognitionModel) { detection, recognition ->
+            withRgbCvImageFromMat(mat) {
+                detectAndRecognizeTextInternal(it, detection, recognition)
             }
         }
     }
@@ -243,17 +217,7 @@ public actual class PaddleOcrService public constructor(
             )
     }
 
-    actual override fun close() {
-        if (!isClosed.compareAndSet(false, true)) {
-            return
-        }
-
-        runBlocking {
-            detections.close()
-            recognitions.close()
-        }
-        scope.cancel()
-    }
+    actual override fun close(): Unit = runtime.close()
 }
 
 private const val TAG = "PaddleOcrService"

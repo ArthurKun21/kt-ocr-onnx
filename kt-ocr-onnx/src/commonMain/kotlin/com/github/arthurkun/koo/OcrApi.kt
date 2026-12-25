@@ -15,8 +15,8 @@ import kotlinx.io.readByteArray
  *
  * This interface provides methods to perform text detection and recognition on image data
  * provided as [ByteArray], [Source], file path [String], or [Path] instances.
- * As it extends [AutoCloseable], implementations should release any native resources
- * or models when closed.
+ * Closing a PaddleOCR service rejects new requests immediately. Already admitted OCR requests
+ * can finish; the last one releases the cached models. Cancellation belongs to the caller.
  */
 public interface OcrApi : AutoCloseable {
 

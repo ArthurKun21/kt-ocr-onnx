@@ -14,47 +14,46 @@ import kotlinx.coroutines.sync.withLock
  */
 @InternalKtOcrONNXApi
 public class DetectionModelManager public constructor(
-    private val scope: CoroutineScope,
     private val cachePolicy: DetectionModelCachePolicy,
-    private val isOpen: () -> Boolean,
+    private val isOpen: () -> Boolean = { true },
     private val createDetection: (DetectionModel) -> PaddleOcrDetectionBase,
 ) {
+    @Suppress("UNUSED_PARAMETER")
+    public constructor(
+        scope: CoroutineScope,
+        cachePolicy: DetectionModelCachePolicy,
+        isOpen: () -> Boolean,
+        createDetection: (DetectionModel) -> PaddleOcrDetectionBase,
+    ) : this(cachePolicy, isOpen, createDetection)
+
     private val mutex = Mutex()
     private val cachedDetections = mutableMapOf<String, PaddleOcrDetectionBase>()
+    private val lifetime = OcrLifetime {
+        cachedDetections.values.forEach { it.close() }
+        cachedDetections.clear()
+    }
 
     public suspend fun <T> withDetection(
         detectionModel: DetectionModel,
         block: suspend (PaddleOcrDetectionBase) -> T,
-    ): T {
+    ): T = lifetime.withRequest {
+        if (!isOpen()) throw OCRClosedException("OCR service is already closed")
         if (cachePolicy == DetectionModelCachePolicy.LOAD_EACH_TIME) {
+            createDetection(detectionModel).use { block(it) }
+        } else {
             val detection = mutex.withLock {
-                checkOpen()
-                createDetection(detectionModel)
+                cachedDetections.getOrPut(detectionModel.id) { createDetection(detectionModel) }
             }
-            return try {
-                block(detection)
-            } finally {
-                detection.closeSuspending()
-            }
-        }
-
-        val detection = mutex.withLock {
-            checkOpen()
-            cachedDetections.getOrPut(detectionModel.id) {
-                createDetection(detectionModel)
-            }
-        }
-        return block(detection)
-    }
-
-    public suspend fun close() {
-        mutex.withLock {
-            cachedDetections.values.forEach { it.closeSuspending() }
-            cachedDetections.clear()
+            block(detection)
         }
     }
 
-    private fun checkOpen() {
+    public suspend fun close(): Unit = closeWhenIdle()
+
+    public fun closeWhenIdle(): Unit = lifetime.close()
+
+    public fun checkOpen() {
+        lifetime.checkOpen()
         if (!isOpen()) {
             throw OCRClosedException("OCR service is already closed")
         }

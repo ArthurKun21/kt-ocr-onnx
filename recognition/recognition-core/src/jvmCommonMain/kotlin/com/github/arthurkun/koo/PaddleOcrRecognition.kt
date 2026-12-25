@@ -8,17 +8,14 @@ import com.github.arthurkun.koo.recognition.RecognitionModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import logcat.LogPriority
 import logcat.asLog
 import logcat.logcat
-import kotlin.concurrent.atomics.AtomicBoolean
-import kotlin.concurrent.atomics.AtomicReference
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * OCR Recognition using PaddleOCR v6 ONNX model for text recognition.
@@ -81,74 +78,37 @@ import kotlin.time.Duration.Companion.seconds
  */
 @InternalKtOcrONNXApi
 public class PaddleOcrRecognition public constructor(
-    @Suppress("UNUSED_PARAMETER") scope: CoroutineScope,
     private val recognitionModel: RecognitionModel,
 ) : AutoCloseable {
+    @Suppress("UNUSED_PARAMETER")
+    public constructor(scope: CoroutineScope, recognitionModel: RecognitionModel) : this(recognitionModel)
 
-    private val dispatcher = Dispatchers.Default.limitedParallelism(1)
+    private val lifetime = OcrLifetime(::cleanup)
     private val mutex = Mutex()
 
     // ORT borrows these options until the session closes. The environment is process-owned.
     private var sessionOptions: OrtSession.SessionOptions? = null
-    private val ortSessionRef = AtomicReference<OrtSession?>(null)
-    private val dictionaryRef = AtomicReference<Map<Int, String>>(emptyMap())
+    private var session: OrtSession? = null
+    private var dictionary = emptyMap<Int, String>()
 
-    private val initFailureRef = AtomicReference<Throwable?>(null)
-    private val isInitialized = AtomicBoolean(false)
-    private val isClosed = AtomicBoolean(false)
-
-    private suspend fun initializeModel() = withContext(dispatcher) {
-        mutex.withLock {
-            if (isInitialized.load()) {
-                return@withLock
-            }
-
-            initFailureRef.load()?.let { failure ->
-                throw if (failure is OCRException) {
-                    failure
-                } else {
-                    OCRInitializationException("Recognition model initialization failed", cause = failure)
-                }
-            }
-
-            logcat(TAG) { "Initializing PaddleOCR model..." }
-
-            try {
-                // Load dictionary first
-                val dictionary = loadDictionary()
-                if (dictionary.size <= 1) {
-                    throw OCRInitializationException("Recognition dictionary is empty")
-                }
-                dictionaryRef.store(dictionary)
-                logcat(TAG) { "Dictionary loaded with ${dictionary.size} characters" }
-
-                // Create ONNX Runtime environment
-                val env = OrtEnvironment.getEnvironment()
-
-                // Load model from assets
-                val modelBytes = recognitionModel.loadModelBytes()
-                logcat(TAG) { "Model loaded, size: ${modelBytes.size} bytes" }
-
-                // Create session
-                val options = OrtSession.SessionOptions()
-                sessionOptions = options
-                options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.EXTENDED_OPT)
-                val session = env.createSession(modelBytes, options)
-                ortSessionRef.store(session)
-
-                isInitialized.store(true)
-                logcat(LogPriority.INFO, TAG) { "PaddleOCR initialized successfully" }
-            } catch (t: Throwable) {
-                if (t is CancellationException) {
-                    cleanup()
-                    throw t
-                }
-
-                initFailureRef.store(t)
-                logcat(LogPriority.ERROR, TAG) { "Failed to initialize PaddleOCR: ${t.asLog()}" }
-                cleanup()
-                throw OCRInitializationException("Failed to initialize recognition model", cause = t)
-            }
+    private suspend fun initializeModel(): OrtSession {
+        try {
+            dictionary = loadDictionary()
+            if (dictionary.size <= 2) throw OCRInitializationException("Recognition dictionary is empty")
+            val bytes = recognitionModel.loadModelBytes()
+            currentCoroutineContext().ensureActive()
+            val options = OrtSession.SessionOptions()
+            sessionOptions = options
+            options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.EXTENDED_OPT)
+            return OrtEnvironment.getEnvironment().createSession(bytes, options).also { session = it }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: OCRInitializationException) {
+            throw e
+        } catch (e: Exception) {
+            throw OCRInitializationException("Failed to initialize recognition model", cause = e)
+        } finally {
+            if (session == null) cleanup()
         }
     }
 
@@ -202,48 +162,19 @@ public class PaddleOcrRecognition public constructor(
     }
 
     /**
-     * Ensures the model is initialized before use.
-     *
-     * @throws OCRException if initialization failed
-     */
-    private suspend fun ensureInitialized() {
-        if (isClosed.load()) {
-            throw OCRClosedException("Recognition model is already closed")
-        }
-
-        initFailureRef.load()?.let { failure ->
-            throw if (failure is OCRException) {
-                failure
-            } else {
-                OCRInitializationException("Recognition model initialization failed", cause = failure)
-            }
-        }
-
-        if (!isInitialized.load()) {
-            initializeModel()
-        }
-
-        if (!isInitialized.load()) {
-            throw OCRInitializationException(
-                "Recognition model initialization failed",
-            )
-        }
-    }
-
-    /**
      * Runs the OCR model on an image.
      *
      * @param image Input image (cropped text region)
-     * @return [RecognitionResult] with recognized text and confidence score, or empty result on error
+     * @return [RecognitionResult] with recognized text and confidence score
      */
-    public suspend fun detectText(image: CvImage): RecognitionResult {
-        ensureInitialized()
-
-        return mutex.withLock {
-            withContext(dispatcher) {
+    public suspend fun detectText(image: CvImage): RecognitionResult = lifetime.withRequest {
+        withContext(Dispatchers.Default) {
+            mutex.withLock {
+                val activeSession = session ?: initializeModel()
+                currentCoroutineContext().ensureActive()
                 try {
-                    runInference(image)
-                } catch (t: Throwable) {
+                    runInference(image, activeSession)
+                } catch (t: Exception) {
                     if (t is CancellationException) {
                         throw t
                     }
@@ -259,23 +190,7 @@ public class PaddleOcrRecognition public constructor(
         }
     }
 
-    public suspend fun closeSuspending() {
-        if (!isClosed.compareAndSet(false, true)) {
-            return
-        }
-
-        try {
-            mutex.withLock {
-                withTimeout(15.seconds) {
-                    withContext(dispatcher) {
-                        cleanup()
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            logcat(LogPriority.ERROR, TAG) { "Error closing PaddleOCR recognition: ${e.asLog()}" }
-        }
-    }
+    public suspend fun closeSuspending(): Unit = close()
 
     /**
      * Runs inference on the preprocessed image.
@@ -283,18 +198,8 @@ public class PaddleOcrRecognition public constructor(
      * @param inputImage Input CvImage (cropped text region)
      * @return [RecognitionResult] with recognized text and confidence score
      */
-    private fun runInference(inputImage: CvImage): RecognitionResult {
-        val session = ortSessionRef.load()
-            ?: throw OCRModelStateException(
-                "Recognition session not initialized",
-            )
+    private fun runInference(inputImage: CvImage, session: OrtSession): RecognitionResult {
         val env = OrtEnvironment.getEnvironment()
-        val dictionary = dictionaryRef.load()
-        if (dictionary.isEmpty()) {
-            throw OCRModelStateException(
-                "Recognition dictionary not loaded",
-            )
-        }
 
         // Preprocess image
         val inputTensor = preprocessRecognitionImage(inputImage, env)
@@ -382,9 +287,11 @@ public class PaddleOcrRecognition public constructor(
      */
     private fun cleanup() {
         try {
-            ortSessionRef.exchange(null)?.close()
+            session?.close()
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, TAG) { "Failed to close session: ${e.asLog()}" }
+        } finally {
+            session = null
         }
 
         try {
@@ -395,15 +302,10 @@ public class PaddleOcrRecognition public constructor(
             sessionOptions = null
         }
 
-        dictionaryRef.store(emptyMap())
-        isInitialized.store(false)
+        dictionary = emptyMap()
     }
 
-    public override fun close() {
-        runBlocking {
-            closeSuspending()
-        }
-    }
+    public override fun close(): Unit = lifetime.close()
 }
 
 private const val TAG = "PaddleOcrRecognition"

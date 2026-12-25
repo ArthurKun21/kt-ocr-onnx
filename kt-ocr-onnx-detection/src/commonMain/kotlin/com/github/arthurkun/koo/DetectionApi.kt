@@ -8,6 +8,7 @@ import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.readByteArray
 
+/** Close rejects new requests; admitted detection releases its resources when it finishes. */
 public interface DetectionApi : AutoCloseable {
 
     public suspend fun detectText(

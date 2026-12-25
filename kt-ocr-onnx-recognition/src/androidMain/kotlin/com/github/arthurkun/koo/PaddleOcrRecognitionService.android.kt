@@ -10,13 +10,7 @@ import com.github.arthurkun.koo.imaging.withCvImageFromMat
 import com.github.arthurkun.koo.recognition.RecognitionModel
 import com.github.arthurkun.koo.recognition.RecognitionModelCachePolicy
 import com.github.arthurkun.koo.recognition.base.BaseRecognitionModel
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.runBlocking
 import org.opencv.core.Mat
-import kotlin.concurrent.atomics.AtomicBoolean
 
 @OptIn(InternalKtOcrONNXApi::class)
 public actual class PaddleOcrRecognitionService public constructor(
@@ -26,13 +20,7 @@ public actual class PaddleOcrRecognitionService public constructor(
 ) : AndroidRecognitionApi {
 
     private val context: Context = platformContext.applicationContext ?: platformContext
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val isClosed = AtomicBoolean(false)
-    private val recognitions = RecognitionModelManager(
-        scope = scope,
-        cachePolicy = recognitionModelCachePolicy,
-        isOpen = { !isClosed.load() },
-    )
+    private val recognitions = RecognitionModelManager(recognitionModelCachePolicy)
 
     public actual override suspend fun recognizeText(
         byteArray: ByteArray,
@@ -74,14 +62,5 @@ public actual class PaddleOcrRecognitionService public constructor(
             ?: throw OCRIOException("Failed to open input stream for URI: $uri")
     }
 
-    public actual override fun close() {
-        if (!isClosed.compareAndSet(false, true)) {
-            return
-        }
-
-        runBlocking {
-            recognitions.close()
-        }
-        scope.cancel()
-    }
+    public actual override fun close(): Unit = recognitions.closeWhenIdle()
 }
