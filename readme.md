@@ -18,6 +18,7 @@ PaddleOcrService().use { service ->
   engine; assign a unique, stable ID to each custom model and configuration. `LOAD_EACH_TIME`
   creates a fresh engine for each request. Failed initialization can be retried on the next call.
   A cached detector also reuses its largest input buffer (up to 10.55 MiB for default settings).
+  The JVM detector releases its native buffer when it grows or the engine closes.
 - Omitting a model uses the service constructor's selection. Supplying one explicitly overrides
   that selection for the call. The same rules apply through the API interfaces.
 - `close()` rejects new OCR requests. Work already admitted to the engines may finish. The last
@@ -43,7 +44,9 @@ For a local timing sample, run `OCR_BENCHMARK=30 ./gradlew :kt-ocr-onnx:jvmTest 
 `OCR_CALLERS` sets the number of concurrent requests per sample. `OCR_RELOAD=true` selects per-request
 loading. `OCR_LARGE=true` adds synthetic 1080p, 12 MP and dense text workloads.
 The test XML in `kt-ocr-onnx/build/test-results/jvmTest/` includes cold and warm timings
-and periodic process memory samples. These are diagnostics; compare runs on the same machine.
+and periodic process memory samples. `javaCppBytes` includes the detector workspace. The JVM's
+`directBytes` counter excludes that native allocation. See the [native memory profile](docs/jvm-native-memory.md)
+for the distinction between live allocations, physical footprint and RSS.
 
 The published JVM library includes JavaCPP, OpenBLAS and OpenCV natives for Windows x86-64,
 macOS arm64/x86-64 and Linux arm64/x86-64. Local project tests resolve only the host natives.

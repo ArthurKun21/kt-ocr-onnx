@@ -164,8 +164,8 @@ Detection and pipeline medians improved by factors of 6.7 and 2.4. Recognition a
 mixed results. Final process RSS was higher in the revised worker (583,040 vs 414,992 KiB);
 the revised worker's last three detection samples were 588,768 / 589,392 / 582,672 KiB.
 Disabling ORT's CPU arena experimentally yielded inconsistent post-close RSS (474,592 and
-635,904 KiB on two runs), so that setting was **reverted**. Process RSS is an unresolved
-footprint concern; the samples cannot isolate allocator retention from live native objects.
+635,904 KiB on two runs), so that setting was **reverted**. These initial samples could not
+isolate allocator retention from live native objects. See the follow-up below.
 
 With `OCR_RELOAD=true` and 100 samples per workload, recognition, pipeline and detection
 medians were 123.48, 189.97 and 196.23 ms. The JVM increased committed heap from 131 to
@@ -173,11 +173,21 @@ medians were 123.48, 189.97 and 196.23 ms. The JVM increased committed heap from
 intervals and fell to 11,096,064 bytes by the last sample. Reusing a service with cached
 models is preferable for sustained traffic with a fixed set of models.
 
+## Native memory follow-up
+
+[Matched profiles and allocation trace excerpts](../docs/jvm-native-memory.md) compare the
+original, optimized and fixed workers. The higher RSS coincided with fewer compressed pages
+and empty malloc regions. Live allocations and peak physical footprint did not show the
+same increase. `9e14a8e` corrected a separate 10.55 MiB JVM input lifetime issue: the
+detector now owns and explicitly releases its native storage on replacement and close.
+The fixed worker had 40.91 MiB live malloc memory after close versus 50.66 MiB originally
+and 52.99 MiB before the fix. The original RSS value is not a guaranteed post-close ceiling.
+
 ## Final validation and limits
 
 | Check | Result |
 | --- | --- |
-| JVM: aggregate, standalone detection/recognition and both runtime suites | 46 tests, zero failures/errors/skips (includes the opt-in benchmark) |
+| JVM: aggregate, standalone detection/recognition and both runtime suites | 47 tests, zero failures/errors/skips (includes the opt-in benchmark) |
 | Android host | 6 tests, zero failures/errors/skips |
 | Disposable Android 15 / API 35 arm64 AOSP emulator | 37 tests across the three services, zero failures/errors/skips |
 | `spotlessCheck`, Android compilation and all four `checkKotlinAbi` tasks | Passed |
@@ -186,7 +196,7 @@ models is preferable for sustained traffic with a fixed set of models.
 The two new core helpers (`OcrLifetime` and `readOcrInput`) require the existing internal
 opt-in. The aggregate, detection and recognition ABI snapshots are unchanged.
 Native initialization errors, cancellation, reentrant shutdown and postprocessing exceptions
-were exercised, but there is no native allocation trace or per-handle leak counter. This
-verification does not prove every native exceptional path leak-free. No existing user device,
+were exercised. The macOS traces cover the benchmark workloads, not every exceptional path;
+there is no per-handle leak counter. No existing user device,
 remote publication, or Git push was used. The local benchmark is a reproducible diagnostic,
 not a portable speed or footprint guarantee.
