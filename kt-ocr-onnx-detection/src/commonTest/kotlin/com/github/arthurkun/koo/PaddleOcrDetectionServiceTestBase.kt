@@ -3,7 +3,6 @@ package com.github.arthurkun.koo
 import assertk.assertThat
 import assertk.assertions.each
 import assertk.assertions.isEqualTo
-import assertk.assertions.isGreaterThan
 import assertk.assertions.isGreaterThanOrEqualTo
 import assertk.assertions.isLessThanOrEqualTo
 import assertk.assertions.isNotEmpty
@@ -86,7 +85,7 @@ abstract class PaddleOcrDetectionServiceTestBase {
                         point.transform { it.y }.isGreaterThanOrEqualTo(0)
                         point.transform { it.y }.isLessThanOrEqualTo(h)
                     }
-                    box.transform { it.score }.isGreaterThan(DETECTION_BOX_THRESHOLD)
+                    box.transform { it.score }.isGreaterThanOrEqualTo(BaseDetectionModel.detBoxThresh)
                 }
                 assertDetectedBoxesMatchBaseline(boxes, testCase.expectedBoxes)
             } finally {
@@ -224,5 +223,4 @@ internal class CountingDetectionModel(
 }
 
 internal const val OCR_TEST_CASES_PATH = "ocr"
-private const val DETECTION_BOX_THRESHOLD = 0.6f
 private const val BOX_COORDINATE_TOLERANCE = 8

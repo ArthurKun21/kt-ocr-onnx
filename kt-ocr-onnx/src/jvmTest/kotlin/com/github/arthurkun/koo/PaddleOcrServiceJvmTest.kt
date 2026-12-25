@@ -4,13 +4,23 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import com.github.arthurkun.koo.detection.DetectionModel
 import com.github.arthurkun.koo.detection.DetectionModelCachePolicy
+import com.github.arthurkun.koo.detection.v5.base.V5BaseDetectionModel
 import com.github.arthurkun.koo.imaging.NativeMat
+import com.github.arthurkun.koo.imaging.cropPerspective
 import com.github.arthurkun.koo.recognition.RecognitionModel
 import com.github.arthurkun.koo.recognition.RecognitionModelCachePolicy
+import com.github.arthurkun.koo.recognition.v5.base.V5BaseRecognitionModel
+import com.github.arthurkun.koo.recognition.v5.kr.V5KrRecognitionModel
 import kotlinx.coroutines.test.runTest
+import org.bytedeco.opencv.global.opencv_core.CV_8UC3
+import org.bytedeco.opencv.global.opencv_core.ROTATE_90_CLOCKWISE
+import org.bytedeco.opencv.global.opencv_core.rotate
+import org.bytedeco.opencv.opencv_core.Mat
+import org.bytedeco.opencv.opencv_core.Scalar
 import java.nio.file.Files
 import java.nio.file.Paths
 import kotlin.test.Test
+import kotlin.test.assertTrue
 
 @OptIn(InternalKtOcrONNXApi::class)
 class PaddleOcrServiceJvmTest : PaddleOcrServiceTestBase() {
@@ -36,7 +46,7 @@ class PaddleOcrServiceJvmTest : PaddleOcrServiceTestBase() {
             "Test resource not found: $path"
         }
 
-        return inputStream.readBytes()
+        return inputStream.use { it.readBytes() }
     }
 
     override fun listTestResourceDirectories(path: String): List<String> {
@@ -50,6 +60,46 @@ class PaddleOcrServiceJvmTest : PaddleOcrServiceTestBase() {
                 .map { "$path/${it.fileName}" }
                 .sorted()
                 .toList()
+        }
+    }
+
+    @Test
+    fun bundledLegacyModels() = runTest {
+        val bytes = loadTestResourceBytes(defaultOcrTestCase().imagePath)
+        val boxes = paddleOcrService.detectText(bytes, V5BaseDetectionModel)
+        assertTrue(boxes.isNotEmpty())
+        val english = paddleOcrService.recognizeText(bytes, V5BaseRecognitionModel)
+        assertTrue("Gate of Skye" in english.text)
+        val korean = paddleOcrService.recognizeText(loadTestResourceBytes("pipeline/korean.png"), V5KrRecognitionModel)
+        assertThat(korean.text.trim()).isEqualTo("안녕하세요")
+    }
+
+    @Test
+    fun tallPerspectiveCropRestoresHorizontalText() = runTest {
+        val bytes = loadTestResourceBytes(defaultOcrTestCase().imagePath)
+        NativeMat.fromByteArray(bytes, true).use { original ->
+            NativeMat(tag = "rotated").use { vertical ->
+                rotate(original.mat, vertical.mat, ROTATE_90_CLOCKWISE)
+                vertical.cropPerspective(wholeImageBox(vertical)).use { crop ->
+                    assertThat(crop.width).isEqualTo(original.width)
+                    assertThat(crop.height).isEqualTo(original.height)
+                    val result = (paddleOcrService as JvmOcrApi).recognizeText(crop.mat)
+                    assertTrue("Gate of Skye" in result.text)
+                    assertTrue(!crop.isEmpty())
+                }
+                assertTrue(!vertical.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun blankImageHasNoDetectionsAndRemainsUsable() = runTest {
+        Scalar(255.0, 255.0, 255.0, 0.0).use { white ->
+            Mat(128, 256, CV_8UC3, white).use { blank ->
+                val boxes = (paddleOcrService as JvmOcrApi).detectText(blank)
+                assertTrue(boxes.isEmpty())
+                assertTrue(!blank.empty())
+            }
         }
     }
 

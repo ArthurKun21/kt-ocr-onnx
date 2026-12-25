@@ -46,6 +46,31 @@ abstract class PaddleOcrServiceTestBase {
     }
 
     @Test
+    fun detectAndRecognizeTwoColoredLinesInOrder() = runTest {
+        val model = CountingDetectionModel()
+        val results = paddleOcrService.detectAndRecognizeText(
+            loadTestResourceBytes("pipeline/lines.png"),
+            detectionModel = model,
+        )
+        assertThat(model.modelLoadCount).isEqualTo(1)
+        assertThat(results.map { it.text }).isEqualTo(listOf("NORTH", "SOUTH"))
+        results.forEach {
+            assertTrue(it.score in 0.7f..1f)
+            assertTrue(it.box.score in BaseDetectionModel.detBoxThresh..1f)
+            assertThat(it.box.points.size).isEqualTo(4)
+        }
+        assertDetectedBoxesMatchBaseline(
+            results.map { it.box },
+            parseExpectedBoxes(
+                """
+                38,16 161,16 161,48 38,48
+                98,109 220,109 220,141 98,141
+                """.trimIndent(),
+            ),
+        )
+    }
+
+    @Test
     fun testDetectAndRecognizeTextFromTestImage() = runTest {
         for (testCase in loadOcrTestCases()) {
             val bytes = loadTestResourceBytes(testCase.imagePath)

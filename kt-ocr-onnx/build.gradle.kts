@@ -68,6 +68,11 @@ kotlin {
         // Share test assets with jvmTest via classpath resources and Android device tests via assets.
         jvmTest {
             resources.srcDir(sharedTestAssetsDir)
+            dependencies {
+                implementation(project(":detection:detection-model-v5-base"))
+                implementation(project(":recognition:recognition-model-v5-base"))
+                implementation(project(":recognition:recognition-model-v5-kr"))
+            }
         }
 
         getByName("androidDeviceTest") {
@@ -98,6 +103,11 @@ tasks {
     // when running with jvm test with jetbrains runtime jdk 25
     withType<Test> {
         jvmArgs("--enable-native-access=ALL-UNNAMED")
+        if (name == "jvmTest") {
+            val benchmark = providers.environmentVariable("OCR_BENCHMARK").isPresent
+            outputs.upToDateWhen { !benchmark }
+            outputs.doNotCacheIf("Benchmark samples depend on local runtime conditions") { benchmark }
+        }
     }
 }
 
