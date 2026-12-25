@@ -105,8 +105,9 @@ jobs:
 
       - name: Run Kt-OCR-ONNX tests
         if: ${{ always() && !cancelled() }}
-        run: |
+        run: >-
           ./gradlew :kt-ocr-onnx:jvmTest :kt-ocr-onnx-detection:jvmTest :kt-ocr-onnx-recognition:jvmTest
+          :detection:detection-core:jvmTest :recognition:recognition-core:jvmTest
 
       - name: Test the published JVM library in an independent build
         shell: bash
