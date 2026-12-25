@@ -3,6 +3,7 @@ package com.github.arthurkun.koo
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -22,6 +23,7 @@ import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.FileNotFoundException
+import kotlin.test.assertFailsWith
 
 @RunWith(AndroidJUnit4::class)
 @OptIn(InternalKtOcrONNXApi::class)
@@ -67,6 +69,27 @@ class PaddleOcrServiceTest : PaddleOcrServiceTestBase() {
     @After
     override fun tearDown() {
         super.tearDown()
+    }
+
+    @Test
+    fun uriUsesConfiguredModelsAndRejectsClosedCallsBeforeReading() = runTest {
+        val file = kotlin.io.path.createTempFile(context.cacheDir.toPath(), "lines", ".png").toFile()
+        val detector = CountingDetectionModel()
+        val recognizer = CountingRecognitionModel()
+        val service: AndroidOcrApi = PaddleOcrService(context, recognizer, detectionModel = detector)
+        val uri = Uri.fromFile(file)
+        try {
+            file.writeBytes(loadTestResourceBytes("pipeline/lines.png"))
+            val lines = service.detectAndRecognizeText(uri)
+            assertThat(lines.map { it.text }).isEqualTo(listOf("NORTH", "SOUTH"))
+            assertThat(detector.modelLoadCount).isEqualTo(1)
+            assertThat(recognizer.modelLoadCount).isEqualTo(1)
+        } finally {
+            service.close()
+            file.delete()
+        }
+        assertFailsWith<OCRClosedException> { service.detectText(uri) }
+        assertFailsWith<OCRIOException> { (paddleOcrService as AndroidOcrApi).detectText(uri) }
     }
 
     @Test

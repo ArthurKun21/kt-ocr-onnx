@@ -157,6 +157,7 @@ abstract class PaddleOcrServiceTestBase {
                         entered.complete(Unit)
                         kotlinx.coroutines.awaitCancellation()
                     }
+
                     2 -> error("temporary load failure")
                 }
                 return BaseRecognitionModel.loadModelBytes()

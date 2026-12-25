@@ -19,6 +19,7 @@ internal actual fun readRgb(image: NativeMat, buffer: FloatBuffer, mean: FloatAr
                 }
             }
         }
+
         CvType.CV_32FC3 -> {
             val row = FloatArray(width * CHANNELS)
             for (y in 0 until height) {
@@ -26,6 +27,7 @@ internal actual fun readRgb(image: NativeMat, buffer: FloatBuffer, mean: FloatAr
                 buffer.putRgbRow(width, height, y, mean, std) { x, c -> row[x * CHANNELS + c] }
             }
         }
+
         else -> throw OCRImageProcessingException("Expected an 8-bit or float RGB input")
     }
 }

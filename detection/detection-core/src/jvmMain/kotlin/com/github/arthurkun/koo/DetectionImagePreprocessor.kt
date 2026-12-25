@@ -20,6 +20,7 @@ internal actual fun readRgb(image: NativeMat, buffer: FloatBuffer, mean: FloatAr
                 }
             }
         }
+
         CV_32FC3 -> mat.createIndexer<FloatIndexer>().use { pixels ->
             for (y in 0 until height) {
                 buffer.putRgbRow(width, height, y, mean, std) { x, c ->
@@ -27,6 +28,7 @@ internal actual fun readRgb(image: NativeMat, buffer: FloatBuffer, mean: FloatAr
                 }
             }
         }
+
         else -> throw OCRImageProcessingException("Expected an 8-bit or float RGB input")
     }
 }

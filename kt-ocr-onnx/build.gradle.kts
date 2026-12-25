@@ -7,7 +7,8 @@ val sharedTestAssets = layout.projectDirectory.dir(sharedTestAssetsDir)
 plugins {
     id("koo.library.kmp")
     id("koo.library.kmp.tests")
-    id("koo.compose")
+    // Preserve PaddleOcrService's published Compose stability field on both targets.
+    alias(libs.plugins.compose.compiler)
     id("koo.maven.publish")
 }
 
@@ -28,7 +29,6 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             implementation(libs.compose.runtime)
-            implementation(libs.compose.resources)
             api(project(":kt-ocr-onnx-core"))
             api(libs.kotlinx.io.core)
             api(project(":recognition:recognition-model-core"))
@@ -76,10 +76,6 @@ tasks {
         dependsOn(copySharedAndroidDeviceTestAssets)
     }
 
-    matching { it.name == "copyAndroidDeviceTestComposeResourcesToAndroidAssets" }.configureEach {
-        enabled = false
-    }
-
     // when running with jvm test with jetbrains runtime jdk 25
     withType<Test> {
         jvmArgs("--enable-native-access=ALL-UNNAMED")
@@ -89,10 +85,6 @@ tasks {
             outputs.doNotCacheIf("Benchmark samples depend on local runtime conditions") { benchmark }
         }
     }
-}
-
-compose.resources {
-    packageOfResClass = "com.github.arthurkun.koo.resources"
 }
 
 mavenPublishing {
